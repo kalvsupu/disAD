@@ -318,8 +318,6 @@ app/src/main/assets/
 
 如果 disAD 帮你挡住了那些烦人的广告，可以请我喝杯咖啡。
 
-**赞助完全自愿，不影响任何功能，也不解锁任何东西。**
-
 <p align="center">
   <img src="docs/sponsor-alipay.jpg" width="190" alt="支付宝">
   &nbsp;&nbsp;&nbsp;
@@ -328,4 +326,4 @@ app/src/main/assets/
 
 <p align="center">觉得软件有用，赞助一下作者吧 🙂</p>
 
-<p align="center"><sub>If disAD saves you from ads, you can buy the author a coffee. Sponsorship is optional and unlocks nothing.</sub></p>
+<p align="center"><sub>If disAD saves you from ads, you can buy the author a coffee.</sub></p>
