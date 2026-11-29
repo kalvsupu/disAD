@@ -22,7 +22,6 @@ class UpstreamResolver(
     private val extra: List<String>,
     private val protector: (DatagramSocket) -> Boolean
 ) {
-
     private companion object {
         const val TAG = "disAD"
         const val TIMEOUT_MS = 1200

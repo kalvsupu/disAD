@@ -5,10 +5,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.LongAdder
 
-/**
- */
 object DnsLog {
-
     /** 两次解析间隔超过这个值，视为新会话（= 新的一次 App 启动） */
     const val SESSION_GAP_MS = 30_000L
 
@@ -28,7 +25,6 @@ object DnsLog {
 
     private val stats = ConcurrentHashMap<String, Stat>()
 
-    // ==================================================================
     //  近 N 条原始记录（可查看 / 导出 / 按条数清除）
     /** 一条原始记录：时间戳 / 域名 / 是否被拦 / 会话序号 */
     class Rec(val at: Long, val domain: String, val blocked: Boolean, val session: Int)
@@ -56,10 +52,7 @@ object DnsLog {
     var totalSessions: Int = 0
         private set
 
-    // ==================================================================
     //  记录
-    /**
-     */
     fun beginSessionIfNeeded(): Boolean {
         val now = SystemClock.uptimeMillis()
         if (lastQueryAt != 0L && now - lastQueryAt <= SESSION_GAP_MS) {
@@ -104,7 +97,6 @@ object DnsLog {
         }
     }
 
-    // ==================================================================
     //  查询
     /** 一条记录：域名 / 是否被拦过 / 次数 / 首次出现序号 / 会话数 */
     data class Entry(
@@ -136,8 +128,6 @@ object DnsLog {
         return out
     }
 
-    /**
-     */
     data class Cand(
         val domain: String,
         val count: Long,
@@ -183,7 +173,6 @@ object DnsLog {
         return out
     }
 
-    // ==================================================================
     //  可疑度打分
     private fun score(domain: String, st: Stat, total: Int, rate: Float): Pair<Int, String> {
         var s = 0
@@ -264,7 +253,6 @@ object DnsLog {
         return false
     }
 
-    // ==================================================================
     /** 最近 n 条记录（新的在前）；n <= 0 时返回全部 */
     fun recentRecords(n: Int): List<Rec> = synchronized(recentLock) {
         val list = recent.toList()
@@ -273,8 +261,6 @@ object DnsLog {
 
     fun recentCount(): Int = synchronized(recentLock) { recent.size }
 
-    /**
-     */
     fun recentSessionGroups(n: Int): List<Pair<Int, List<Rec>>> {
         val all = synchronized(recentLock) { recent.toList() }
         if (all.isEmpty()) return emptyList()
@@ -334,7 +320,6 @@ object DnsLog {
         return sb.toString()
     }
 
-    // ==================================================================
     //  落盘：重启后「近 N 次记录」不再是空的
     //  格式（TSV，只用 ASCII 标签，域名单独一列）：
     //    S <sessionIndex>

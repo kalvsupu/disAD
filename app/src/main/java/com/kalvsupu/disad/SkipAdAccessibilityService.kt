@@ -29,10 +29,7 @@ import java.util.concurrent.TimeUnit
 import android.widget.Toast
 import com.kalvsupu.disad.vpn.AdBlockVpnService
 
-/**
- */
 class SkipAdAccessibilityService : AccessibilityService() {
-
     companion object {
         private const val TAG = "disAD"
 
@@ -99,8 +96,6 @@ class SkipAdAccessibilityService : AccessibilityService() {
         var adSeenCount: Int = 0
             private set
 
-        /**
-         */
         @Volatile
         var eventCount: Int = 0
             private set
@@ -121,12 +116,8 @@ class SkipAdAccessibilityService : AccessibilityService() {
         private const val FAST_WINDOW_MS = 6_000L
         private const val FAST_INTERVAL_MS = 250L
 
-        /**
-         */
         private const val SLOW_INTERVAL_MS = 800L
 
-        /**
-         */
         private const val EVENT_MIN_INTERVAL_MS = 250L
 
         /** 允许点击的三个区域 */
@@ -165,7 +156,6 @@ class SkipAdAccessibilityService : AccessibilityService() {
             }
         }
 
-        // ==================================================================
         //  ★ 隐私红线：界面上的文字绝不外泄
         private val ALLOWED_RULES = setOf(
             "跳过", "跳过(id)", "跳过(顶部)", "跳过(顶部/精确)", "跳过(右下)", "跳过(OCR)",
@@ -241,7 +231,6 @@ class SkipAdAccessibilityService : AccessibilityService() {
         scanHandler.removeCallbacks(burstRunner)
     }
 
-    // ==================================================================
     override fun onServiceConnected() {
         super.onServiceConnected()
         running = true
@@ -289,7 +278,6 @@ class SkipAdAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {
     }
 
-    // ==================================================================
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         // ★ 先计数：这是"系统到底有没有把事件送进来"的唯一直接证据
@@ -356,8 +344,6 @@ class SkipAdAccessibilityService : AccessibilityService() {
         Log.i(TAG, "跳过 ${event.packageName}：$why（事件 $eventCount）")
     }
 
-    /**
-     */
     private fun tryScan(now: Long, force: Boolean) {
         if (!running) return
         if (!isScreenInteractive()) return
@@ -402,8 +388,6 @@ class SkipAdAccessibilityService : AccessibilityService() {
         return Prefs.inScope(this, pkg)
     }
 
-    /**
-     */
     private val SYSTEM_PACKAGES = setOf(
         // 系统界面
         "android",
@@ -457,8 +441,6 @@ class SkipAdAccessibilityService : AccessibilityService() {
         "ad_close", "dialog_close", "close_ad", "cancel"
     )
 
-    /**
-     */
     private val ELDER_DISMISS_TEXTS = listOf(
         "关闭广告", "关闭此广告", "跳过广告", "跳过",
         "残忍拒绝", "以后再说", "不再提示", "不再提醒", "不感兴趣", "我知道了"
@@ -467,7 +449,6 @@ class SkipAdAccessibilityService : AccessibilityService() {
     /** 常见跳过按钮的 id 后缀（用 root.packageName 拼全） */
     private val SKIP_ID_SUFFIX = listOf("skip", "skip_btn", "tv_skip", "btn_skip")
 
-    // ==================================================================
     //  扫描
     private fun scan(root: AccessibilityNodeInfo, pkg: String, now: Long) {
         val dm = resources.displayMetrics
@@ -596,8 +577,6 @@ class SkipAdAccessibilityService : AccessibilityService() {
         return null
     }
 
-    /**
-     */
     private fun findSkipByText(
         root: AccessibilityNodeInfo,
         screenW: Int,
@@ -652,8 +631,6 @@ class SkipAdAccessibilityService : AccessibilityService() {
         return null
     }
 
-    /**
-     */
     private fun findCloseById(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         val pkg = try { root.packageName?.toString() } catch (_: Throwable) { null } ?: return null
         for (suffix in CLOSE_ID_SUFFIX) {
@@ -701,10 +678,7 @@ class SkipAdAccessibilityService : AccessibilityService() {
         return null
     }
 
-    // ==================================================================
     //  判定与动作
-    /**
-     */
     private fun isUsable(node: AccessibilityNodeInfo): Boolean = try {
         node.isVisibleToUser
     } catch (_: Throwable) {
@@ -740,8 +714,6 @@ class SkipAdAccessibilityService : AccessibilityService() {
         return false
     }
 
-    /**
-     */
     private fun looksLikeSplashWindow(cls: String): Boolean = splashLevel(cls) > 0
 
     /** 2 = 强启动页；1 = 弱（要先确认有广告）；0 = 不是 */
@@ -786,8 +758,6 @@ class SkipAdAccessibilityService : AccessibilityService() {
         return " · $name"
     }
 
-    /**
-     */
     private fun looksLikeSkipButtonText(
         node: AccessibilityNodeInfo,
         keyword: String,
@@ -826,8 +796,6 @@ class SkipAdAccessibilityService : AccessibilityService() {
         return cachedOtherRoots
     }
 
-    /**
-     */
     private fun searchAll(
         root: AccessibilityNodeInfo,
         keyword: String,
@@ -873,10 +841,7 @@ class SkipAdAccessibilityService : AccessibilityService() {
         return out
     }
 
-    // ==================================================================
     //  OCR 兜底
-    /**
-     */
     private fun requestOcrFallback(pkg: String, now: Long) {
         if (Build.VERSION.SDK_INT < 30) return          // takeScreenshot 要 Android 11+
         // 系统明确拒绝能力后不再反复尝试（避免每次扫描都白跑一遍）
@@ -1102,8 +1067,6 @@ class SkipAdAccessibilityService : AccessibilityService() {
         Log.i(TAG, "$label（跳过 $skipCount 个 / 点击 $clickCount 次）")
     }
 
-    /**
-     */
     private fun clickNode(node: AccessibilityNodeInfo): Boolean {
         val nodeRect = boundsOf(node) ?: return false
         val nodeArea = nodeRect.width().toLong() * nodeRect.height().toLong()
@@ -1143,8 +1106,6 @@ class SkipAdAccessibilityService : AccessibilityService() {
         return gestureTap(rect.exactCenterX(), rect.exactCenterY())
     }
 
-    /**
-     */
     private fun gestureTap(x: Float, y: Float): Boolean {
         return try {
             val path = Path().apply { moveTo(x, y) }
@@ -1158,8 +1119,6 @@ class SkipAdAccessibilityService : AccessibilityService() {
         }
     }
 
-    // ==================================================================
-    // ==================================================================
     private fun showOngoingNotification() {
         try {
             if (!Prefs.autoSkip(this) || !running) {

@@ -1,9 +1,6 @@
 ﻿package com.kalvsupu.disad.dns
 
-/**
- */
 object DnsMessage {
-
     const val TYPE_A = 1
     const val TYPE_AAAA = 28
 
@@ -14,8 +11,6 @@ object DnsMessage {
     /** 解析结果：域名、查询类型、问题段结束的绝对偏移 */
     data class Question(val name: String, val type: Int, val end: Int)
 
-    /**
-     */
     fun parseQuestion(buf: ByteArray, off: Int, len: Int): Question? {
         if (len < 12) return null
         val end = off + len
@@ -50,10 +45,6 @@ object DnsMessage {
     fun buildNxDomain(buf: ByteArray, dnsOff: Int, q: Question): ByteArray? =
         buildError(buf, dnsOff, q.end - dnsOff, RCODE_NXDOMAIN)
 
-    /**
-     */
-    /**
-     */
     fun buildError(buf: ByteArray, dnsOff: Int, qLenIn: Int, rcode: Int): ByteArray? {
         // 钳制：既不能超出 buf，也不能小于 DNS 头
         val qLen = qLenIn.coerceIn(12, (buf.size - dnsOff).coerceAtLeast(0))

@@ -31,10 +31,7 @@ import java.net.DatagramSocket
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
-/**
- */
 class AdBlockVpnService : VpnService() {
-
     companion object {
         private const val TAG = "disAD"
 
@@ -52,8 +49,6 @@ class AdBlockVpnService : VpnService() {
         @Volatile
         private var owner: AdBlockVpnService? = null
 
-        /**
-         */
         val running: Boolean
             get() = owner?.isUp == true
         /** 后台隐藏：撤掉常驻通知（服务仍在跑，只是通知栏不再显示） */
@@ -113,10 +108,7 @@ class AdBlockVpnService : VpnService() {
         }
     }
 
-    // ==================================================================
     //  实例状态
-    /**
-     */
     private enum class Phase { IDLE, STARTING, UP, STOPPING }
 
     @Volatile
@@ -126,8 +118,6 @@ class AdBlockVpnService : VpnService() {
     private val isUp: Boolean
         get() = phase == Phase.UP
 
-    /**
-     */
     @Volatile
     private var loopStop = false
 
@@ -165,7 +155,6 @@ class AdBlockVpnService : VpnService() {
     /** 规则条数，界面显示用 */
     val ruleCount: Int get() = blockList.size
 
-    // ==================================================================
     //  生命周期
     override fun onCreate() {
         super.onCreate()
@@ -200,7 +189,6 @@ class AdBlockVpnService : VpnService() {
         super.onDestroy()
     }
 
-    // ==================================================================
     //  启动隧道
     /**
      * 启动阶段失败：给出原因、撤掉前台通知、结束服务。
@@ -234,7 +222,6 @@ class AdBlockVpnService : VpnService() {
     }
 
     private fun startTunnelInternal() {
-        // ------------------------------------------------------------------
         //  清创：建新隧道之前，把上一轮的一切先弄死。
         forceCleanup("启动前清创")
         phase = Phase.STARTING
@@ -259,7 +246,6 @@ class AdBlockVpnService : VpnService() {
         // 只存在本机内存 / 私有目录里，不联网、不上传。
         DnsLog.enabled = true
 
-        // ------------------------------------------------------------------
         //  DNS 设计（三层兜底，核心是"宁可拦不住，也不能让它上不了网"）
         val upstream1 = Prefs.upstream(this).let { if (isIpv4(it)) it else Prefs.DEFAULT_UPSTREAM }
         val upstream2 = Prefs.upstream2(this).let { if (isIpv4(it)) it else Prefs.DEFAULT_UPSTREAM2 }
@@ -352,7 +338,6 @@ class AdBlockVpnService : VpnService() {
         Log.i(TAG, "拦截已启动：规则 ${blockList.size} 条，作用范围 ${Prefs.scopeLabel(this)}")
     }
 
-    // ==================================================================
     //  隧道读取循环
     private fun tunnelLoop(pfd: ParcelFileDescriptor) {
         val input: FileInputStream
@@ -421,7 +406,6 @@ class AdBlockVpnService : VpnService() {
         Log.i(TAG, "隧道读取线程已退出")
     }
 
-    // ==================================================================
     //  单个 IP 报文处理
     private fun handleIpPacket(p: ByteArray, base: Int, total: Int, out: FileOutputStream) {
         if ((p[base].toInt() and 0xF0) != 0x40) return                 // 只管 IPv4
@@ -525,8 +509,6 @@ class AdBlockVpnService : VpnService() {
         }
     }
 
-    /**
-     */
     private fun collectSystemDns(): List<String> {
         val out = ArrayList<String>(2)
         try {
@@ -545,8 +527,6 @@ class AdBlockVpnService : VpnService() {
         return out
     }
 
-    /**
-     */
     private fun writeUdpReply(
         orig: ByteArray,
         origOff: Int,
@@ -593,10 +573,7 @@ class AdBlockVpnService : VpnService() {
         }
     }
 
-    // ==================================================================
     //  停止 / 清创
-    /**
-     */
     private fun requestShutdown(reason: String, fromDestroy: Boolean = false) {
         if (phase == Phase.STOPPING) return
         val wasOwner = owner === this
@@ -644,8 +621,6 @@ class AdBlockVpnService : VpnService() {
         phase = Phase.IDLE
     }
 
-    /**
-     */
     private fun teardownResourcesOnly() {
         loopStop = true
 
@@ -684,8 +659,6 @@ class AdBlockVpnService : VpnService() {
         }
     }
 
-    /**
-     */
     private fun forceCleanup(reason: String) {
         teardownResourcesOnly()
 
@@ -706,7 +679,6 @@ class AdBlockVpnService : VpnService() {
         loopStop = false        // 清干净了，准备给新隧道用
     }
 
-    // ==================================================================
     //  规则重载 / 自动学习
     /** 用最新的配置重建规则表（切换开关、自动学习加入新域名后调用） */
     fun reloadRules() {
@@ -746,7 +718,6 @@ class AdBlockVpnService : VpnService() {
         }
     }
 
-    // ==================================================================
     //  工具
     /** 只接受 IPv4 字面量，避免把非法值塞进 VpnService.Builder 导致建立失败 */
     private fun isIpv4(s: String): Boolean {
@@ -759,7 +730,6 @@ class AdBlockVpnService : VpnService() {
         return true
     }
 
-    // ==================================================================
     //  前台通知：常驻显示"拦截正在运行 + 无障碍是否生效 + 各作用了几次"
     /** 通知刷新用的主线程 Handler（通知内容每 2 秒对一次） */
     private val notifyHandler = Handler(Looper.getMainLooper())

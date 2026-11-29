@@ -5,10 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 
-/**
- */
 object PillFind {
-
     private const val CELL = 8
     private const val BRIGHT = 180          // 近白
     private const val MAX_SAT = 60          // 低饱和（排除纯彩色底）
@@ -92,8 +89,6 @@ object PillFind {
         ).take(MAX_CAND)
     }
 
-    /**
-     */
     private fun score(c: Cand, w: Int, h: Int): Int {
         var s = 0
         val rightSide = c.x1 > (w * 0.68).toInt()
@@ -161,8 +156,6 @@ object PillFind {
         return out
     }
 
-    /**
-     */
     private fun prune(input: List<Cand>): List<Cand> {
         // ① 先按中心点去重（中心落在已有框里就丢弃）
         val kept = ArrayList<Cand>()

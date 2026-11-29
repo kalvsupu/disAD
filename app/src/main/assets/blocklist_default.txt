@@ -251,3 +251,65 @@ union-ap-ipv6.yy.com
 union-grtn-stun.yy.com
 cpc-service-square.58iclick.com
 ada.baidu.com
+
+# ===========================================================================
+#  F. 补充：厂商广告 SDK / 广告联盟（来源 AdGuard Mobile Ads + Chinese 过滤器，
+#     2026-11 逐条核对，只取「专用于广告/追踪」的子域，服务型主域一律不加）
+#     刻意不加：taobao.com / tmall.com / alicdn.com / baidu.com（整站 CDN 与服务）
+#               plugin.mobopay.baidu.com（支付插件）  usp1.baidu.com（用户服务）
+#               h-adashx.ut.taobao.com / abtest.mistat.xiaomi.com（统计，非广告）
+# ===========================================================================
+# 微博
+ad.weibo.com
+adstrategy.biz.weibo.com
+alitui.weibo.com
+# 优酷
+ad.youku.com
+cad.youku.com
+iyes.youku.com
+ykad-data.youku.com
+adx-open-service.youku.com
+atm.youku.com
+# OPPO / 华为 厂商广告
+ads.oppomobile.com
+adsfs.oppomobile.com
+hiad.vmall.com
+# 腾讯广点通
+gdt.qq.com
+mi.gdt.qq.com
+e.qq.com
+# 快手联盟
+open.e.kuaishou.com
+open.e.kuaishou.cn
+open.kuaishouzt.com
+open.kwaizt.com
+adkwai.com
+p1-lm.adukwai.com
+# 字节 / 穿山甲
+dm.toutiao.com
+sh996.dftoutiao.com
+shzzzz.dftoutiao.com
+# 阿里妈妈 / 淘宝客
+alimama.cn
+alimama.alicdn.com
+atanx.alicdn.com
+tanx.com
+tns.simba.taobao.com
+rtb.julang.taobao.com
+click.taobao.com
+# 京东广告联盟
+ads-union.jd.com
+# 网易广告 SDK
+ads-sdk.mattel163.com
+# 百度联盟补充
+cb.baidu.com
+cm.baidu.com
+eiv.baidu.com
+drmcmm.baidu.com
+dup.baidustatic.com
+eduad.baidu.com
+iwanad.baidu.com
+hao123union.baidu.com
+# 其他
+appgift.sinaapp.com
+dotomi.com

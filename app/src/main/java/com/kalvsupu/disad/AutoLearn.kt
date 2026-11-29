@@ -3,10 +3,7 @@
 import android.content.Context
 import android.util.Log
 
-/**
- */
 object AutoLearn {
-
     private const val TAG = "disAD"
 
     /** 一次自动学习最多新增多少条 */
@@ -23,7 +20,6 @@ object AutoLearn {
         "advert", "s0-ant", "integralwall", "afd"
     )
 
-    // ==================================================================
     //  分析
     /** 手动模式：全部候选（已排除白名单 / 已拦截 / 百度自家非广告域名） */
     fun analyze(ctx: Context, isBlocked: (String) -> Boolean): List<DnsLog.Cand> {
@@ -39,8 +35,6 @@ object AutoLearn {
         }
     }
 
-    /**
-     */
     private val PROTECTED_SUFFIX = listOf(
         // 百度系（原有）
         "baidu.com", "bdstatic.com", "bdimg.com", "baidubce.com", "baidu-int.com",
@@ -64,8 +58,6 @@ object AutoLearn {
     private fun isProtected(domain: String): Boolean =
         PROTECTED_SUFFIX.any { domain == it || domain.endsWith(".$it") }
 
-    /**
-     */
     private fun hasAdSignal(domain: String): Boolean =
         AD_TOKENS.any { domain.contains(it) } ||
             AD_EXTRA_TOKENS.any { domain.contains(it) }
@@ -87,12 +79,7 @@ object AutoLearn {
         return AD_TOKENS.none { domain.contains(it) }
     }
 
-    // ==================================================================
     //  写入 / 撤销
-    /**
-     */
-    /**
-     */
     fun addDomains(
         ctx: Context,
         domains: List<String>,
@@ -160,7 +147,6 @@ object AutoLearn {
     fun autoAddedCount(ctx: Context): Int =
         Prefs.parseList(Prefs.autoAdded(ctx)).size
 
-    // ==================================================================
     //  AI 审查加入的域名（带时间与触发方式）
     class AiAdded(val domain: String, val at: Long, val manual: Boolean)
 

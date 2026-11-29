@@ -12,7 +12,6 @@ import java.util.concurrent.atomic.AtomicLong
  * 现在把总数落盘到 Prefs，启动时读回，运行中每 200 次落一次。
  */
 object BlockStats {
-
     /** 拦截数变化后多久写一次盘；放行数太频繁，单独隔久一点 */
     private const val FLUSH_BLOCKED_EVERY = 5L
     private const val FLUSH_ALLOWED_EVERY = 100L

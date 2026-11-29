@@ -1,4 +1,4 @@
-﻿import java.util.Properties
+import java.util.Properties
 
 // ============================================================================
 //  disAD —— 模块构建脚本
@@ -31,8 +31,8 @@ android {
         targetSdk = 34       // Android 14
         // 只打 arm64：x86/x86_64 会额外占 40MB，而真机都是 arm64
         ndk { abiFilters += listOf("arm64-v8a") }
-        versionCode = 73
-        versionName = "2.6.1"
+        versionCode = 75
+        versionName = "2.6.3"
     }
 
     signingConfigs {

@@ -7,10 +7,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/**
- */
 object CrashLog {
-
     private const val FILE_NAME = "last_crash.txt"
     private const val MAX_CHARS = 20_000
 

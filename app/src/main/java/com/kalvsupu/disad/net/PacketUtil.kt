@@ -1,9 +1,6 @@
 ﻿package com.kalvsupu.disad.net
 
-/**
- */
 object PacketUtil {
-
     /** RFC 1071：16 位一补数校验和 */
     fun ipv4Checksum(buf: ByteArray, offset: Int, headerLen: Int): Int {
         var sum = 0

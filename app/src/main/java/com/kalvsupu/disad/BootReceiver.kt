@@ -7,10 +7,7 @@ import android.net.VpnService
 import android.util.Log
 import com.kalvsupu.disad.vpn.AdBlockVpnService
 
-/**
- */
 class BootReceiver : BroadcastReceiver() {
-
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
         if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) return

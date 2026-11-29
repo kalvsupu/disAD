@@ -1,11 +1,8 @@
 ﻿package com.kalvsupu.disad
 
-/**
- */
 data class HelpSection(val title: String, val summary: String, val body: String)
 
 object HelpText {
-
     val sections: List<HelpSection> = listOf(
         HelpSection(
             title = "怎么用（三步）",

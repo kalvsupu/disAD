@@ -34,14 +34,12 @@ import android.widget.Toast
 import com.kalvsupu.disad.dns.BlockList
 import com.kalvsupu.disad.vpn.AdBlockVpnService
 
-/**
- */
 class MainActivity : Activity() {
-
     private companion object {
         const val REQ_VPN = 1001
         const val REQ_NOTIF = 1002
         const val REQ_SAVE_LOG = 1003
+        const val RELEASES_URL = "https://github.com/kalvsupu/disAD/releases/latest"
 
         /** 自动学习域名导出：至少这么多个才值得发给作者共建规则库 */
         const val EXPORT_MIN = 20
@@ -67,8 +65,6 @@ class MainActivity : Activity() {
     private val cLine get() = Color.parseColor(if (dark) "#1FFFFFFF" else "#14000000")
     private val cSoft get() = Color.parseColor(if (dark) "#1B2A44" else "#EDF2FC")
 
-    /**
-     */
     private fun adaptColor(hex: String): String {
         if (!dark) return hex
         return when (hex.uppercase()) {
@@ -98,6 +94,8 @@ class MainActivity : Activity() {
     private lateinit var a11yActionView: TextView
     private lateinit var recentView: TextView
     private lateinit var footerView: TextView
+    private lateinit var updateSummaryView: TextView
+    private lateinit var updateSwitch: Switch
 
     private lateinit var scopeBaiduSwitch: Switch
     private lateinit var scopeOtherSwitch: Switch
@@ -121,6 +119,7 @@ class MainActivity : Activity() {
     private lateinit var apiEveryEdit: EditText
     private lateinit var apiThresholdEdit: EditText
     private lateinit var apiStatusView: TextView
+    private lateinit var aggressiveView: TextView
     private lateinit var ruleOverviewView: TextView
     private lateinit var autoAddedView: TextView
 
@@ -133,7 +132,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // ==================================================================
     //  生命周期
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -158,8 +156,6 @@ class MainActivity : Activity() {
         applyRecentsVisibility()
     }
 
-    /**
-     */
     private fun notifyIfJustUpdated() {
         val now = try {
             packageManager.getPackageInfo(packageName, 0).versionCode
@@ -182,8 +178,6 @@ class MainActivity : Activity() {
         }
     }
 
-    /**
-     */
     private fun ensureDisclaimer() {
         if (Prefs.disclaimerAccepted(this)) return
         val dialog = AlertDialog.Builder(this, dialogTheme())
@@ -234,10 +228,6 @@ class MainActivity : Activity() {
         }
     }
 
-    /**
-     */
-    /**
-     */
     /** 0=跟随系统 1=浅色 2=深色 → 实际是否深色 */
     private fun resolveDark(): Boolean = when (Prefs.darkModeState(this)) {
         2 -> true
@@ -331,8 +321,6 @@ class MainActivity : Activity() {
         }
     }
 
-    /**
-     */
     private fun maybePromptAccessibility() {
         if (accessibilityPrompted) return
         if (!Prefs.autoSkip(this)) return
@@ -348,7 +336,6 @@ class MainActivity : Activity() {
         }, 600)
     }
 
-    // ==================================================================
     //  交互
     private fun onMainButtonClick() {
         if (AdBlockVpnService.running) {
@@ -394,8 +381,6 @@ class MainActivity : Activity() {
         }
     }
 
-    /**
-     */
     private fun showVpnAuthHelp() {
         val text = """
             安卓同一时间只允许一个 VPN 生效，而且部分系统会拦掉授权弹窗，
@@ -433,7 +418,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // ==================================================================
     //  AI 审查设置
     private fun saveApiSettings(silent: Boolean = false) {
         try {
@@ -483,8 +467,6 @@ class MainActivity : Activity() {
         }
     }
 
-    /**
-     */
     private fun configureApiTest() {
         if (apiKeyEdit.text.toString().isBlank()) {
             toast("先填 API Key")
@@ -595,7 +577,6 @@ class MainActivity : Activity() {
         apiThresholdEdit.setText(Prefs.apiThreshold(this).toString())
     }
 
-    // ==================================================================
     //  查看当前规则（只读，不提供导出）
     private fun showCurrentRules() {
         try {
@@ -634,7 +615,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // ==================================================================
     //  崩溃记录查看
     private fun showCrashLog() {
         val text = CrashLog.read(this) ?: return
@@ -669,7 +649,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // ==================================================================
     //  说明：界面节点结构导出已迁移到独立的「维护工具」App
     private fun onApplyClick() {
         savePrefsFromUi(showToast = true)
@@ -698,7 +677,6 @@ class MainActivity : Activity() {
         handler.postDelayed({ AdBlockVpnService.start(this) }, 600)
     }
 
-    // ==================================================================
     //  状态刷新
     private fun refreshStatus() {
         val running = AdBlockVpnService.running
@@ -779,10 +757,10 @@ class MainActivity : Activity() {
         if (::recentCountView.isInitialized) {
             recentCountView.text = "已缓存 ${DnsLog.recentCount()} 条（最多 5000）"
         }
-        footerView.text = "v2.4.0 · 自动学习 + AI 审查：$autoCount 个域名"
+        footerView.text = "v${appVersionName()} · 自动学习 + AI 审查：$autoCount 个域名"
+        refreshUpdateRow()
     }
 
-    // ==================================================================
     //  设置读写
     private fun loadPrefsToUi() {
         scopeBaiduSwitch.isChecked = Prefs.scopeBaidu(this)
@@ -915,7 +893,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // ==================================================================
     //  弹窗：域名记录
     private fun copyText(label: String, text: String) {
         try {
@@ -1100,7 +1077,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // ==================================================================
     //  自动学习：分析漏网域名 / 撤销
     private fun buildBlockList(): BlockList =
         BlockList().also {
@@ -1166,7 +1142,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // ==================================================================
     //  规则总览 / 自动加入列表 / 规则自测
     /** 重新计算"规则总览"（要读 assets，只在需要时调用，不放进每秒刷新） */
     private fun refreshRuleOverview() {
@@ -1242,16 +1217,30 @@ class MainActivity : Activity() {
     }
 
     /** 导出自动学习 + AI 审查加入的域名（带注释头），走系统分享，可直接发到作者邮箱 */
+    private fun appVersionName(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
+    } catch (_: Throwable) {
+        "?"
+    }
+
+    /** 严格模式行：点一下开关，文案跟着变 */
+    private fun refreshAggressiveRow() {
+        if (!::aggressiveView.isInitialized) return
+        val on = Prefs.apiAggressive(this)
+        aggressiveView.text = if (on) {
+            "严格模式：已开启（带 ad/track/promo/union 等字样的放行域名会强制送审）"
+        } else {
+            "严格模式：已关闭（只审出现次数最多的放行域名）· 点此开启"
+        }
+        aggressiveView.setTextColor(Color.parseColor(adaptColor(if (on) "#0F766E" else "#6B7280")))
+    }
+
     private fun exportAutoLearned(learned: List<String>, ai: List<AutoLearn.AiAdded>) {
         try {
             val counts = HashMap<String, Long>()
             for (e in DnsLog.entries()) counts[e.domain] = e.count
             val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
-            val verName = try {
-                packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
-            } catch (_: Throwable) {
-                "?"
-            }
+            val verName = appVersionName()
             val aiSet = ai.map { it.domain }.toHashSet()
 
             val sb = StringBuilder()
@@ -1325,9 +1314,7 @@ class MainActivity : Activity() {
         }
     }
 
-    // ==================================================================
     //  弹窗：使用说明（内容见 HelpText.kt，这里只剩打开逻辑）
-    // ==================================================================
     //  使用说明：每个板块是一个可点的小按钮，点开才看完整说明
     private fun showHelpSection(sec: HelpSection) {
         try {
@@ -1376,6 +1363,84 @@ class MainActivity : Activity() {
         return row
     }
 
+    /** 页脚上方的「检查更新」一行：点一下立刻核对 GitHub，右边开关控制是否自动查 */
+    private fun footerRow(): LinearLayout {
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(18), 0, 0)
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            setOnClickListener { checkUpdateNow() }
+        }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = weightParams(1f)
+        }
+        col.addView(label("检查更新", 14f, "#1E63D8", false))
+        updateSummaryView = label("", 11f, "#6B7280", false)
+        col.addView(updateSummaryView)
+        row.addView(col)
+        updateSwitch = Switch(this).apply {
+            isChecked = Prefs.updateCheck(this@MainActivity)
+            setOnCheckedChangeListener { _, v ->
+                if (syncingSwitches) return@setOnCheckedChangeListener
+                Prefs.setUpdateCheck(this@MainActivity, v)
+                if (v) {
+                    toast("已开启：每周核对一次 GitHub 最新版本")
+                    UpdateCheck.checkAsync(this@MainActivity, manual = true) { refreshUpdateRow() }
+                } else {
+                    toast("已关闭版本更新提醒")
+                }
+            }
+        }
+        row.addView(updateSwitch)
+        wrap.addView(row)
+        return wrap
+    }
+
+    private fun refreshUpdateRow() {
+        if (!::updateSummaryView.isInitialized) return
+        val cur = appVersionName()
+        val latest = Prefs.updateLatest(this)
+        val at = Prefs.updateLastCheckAt(this)
+        updateSummaryView.text = when {
+            at <= 0L -> "每周自动核对一次 GitHub 最新版 · 点这里立刻检查"
+            latest.isNotBlank() && UpdateCheck.isNewer(latest, cur) ->
+                "发现新版本 $latest（当前 v$cur）· 点此打开下载页"
+            else -> "已是最新 v$cur · 上次检查 ${agoText(at)} · 点这里重新检查"
+        }
+    }
+
+    private fun agoText(at: Long): String {
+        val sec = (System.currentTimeMillis() - at) / 1000
+        return when {
+            sec < 3600 -> "刚刚"
+            sec < 86400 -> "${sec / 3600} 小时前"
+            else -> "${sec / 86400} 天前"
+        }
+    }
+
+    private fun checkUpdateNow() {
+        val cur = appVersionName()
+        val latest = Prefs.updateLatest(this)
+        if (latest.isNotBlank() && UpdateCheck.isNewer(latest, cur)) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(RELEASES_URL)))
+            } catch (t: Throwable) {
+                toast("打不开浏览器：${t.message}")
+            }
+            return
+        }
+        if (::updateSummaryView.isInitialized) updateSummaryView.text = "正在检查…"
+        UpdateCheck.checkAsync(this, manual = true) { msg ->
+            toast(msg)
+            refreshUpdateRow()
+        }
+    }
+
     /** 摇一摇：跳到系统的应用管理列表，让用户自己去关那个 App 的「运动与方向」权限 */
     private fun openAppListSettings() {
         try {
@@ -1385,7 +1450,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // ==================================================================
     //  界面构建
     private fun buildUi(): View {
         val root = LinearLayout(this).apply {
@@ -1646,6 +1710,17 @@ class MainActivity : Activity() {
         aiCard.addView(fieldLabel("累计拦截次数达到多少时再审一次", topMargin = 10))
         apiThresholdEdit = editRow(aiCard, "默认 10000", "10000")
 
+        // 严格模式：把「名字就像广告/追踪」的放行域名强制送审
+        aggressiveView = label("", 12f, "#374151", false).apply {
+            setPadding(0, dp(10), 0, 0)
+            setOnClickListener {
+                Prefs.setApiAggressive(this@MainActivity, !Prefs.apiAggressive(this@MainActivity))
+                refreshAggressiveRow()
+            }
+        }
+        aiCard.addView(aggressiveView)
+        refreshAggressiveRow()
+
         apiStatusView = label("", 11f, "#6B7280", false)
             .apply { setPadding(0, dp(8), 0, 0) }
         aiCard.addView(apiStatusView)
@@ -1754,6 +1829,8 @@ class MainActivity : Activity() {
             smallButton("电池白名单") { requestIgnoreBatteryOptimization() }
         )
 
+        footerRow().let { root.addView(it) }
+
         footerView = label("", 11f, "#9AA1AC", false)
             .apply {
                 gravity = Gravity.CENTER
@@ -1781,8 +1858,6 @@ class MainActivity : Activity() {
     }
 
     // ---------------- 界面小工具 ----------------
-    /**
-     */
     private fun expandable(
         parent: LinearLayout,
         title: String,

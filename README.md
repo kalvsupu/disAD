@@ -132,6 +132,12 @@ screenshot → 几何找"像按钮的小块" → 只对这些小块做本地文�
   <sub>填自己的 API，点「配置测试」自动拉模型列表并测连通性</sub>
 </p>
 
+<p align="center">
+  <img src="docs/screenshot-ai-notify.png" width="440" alt="AI 审查完成通知：拦截数达到阈值后自动触发，结论以通知回报">
+  <br>
+  <sub>累计拦截数到阈值就自动审一轮，结论直接推到通知栏</sub>
+</p>
+
 ---
 
 ## 权限说明
@@ -261,11 +267,11 @@ app/src/main/assets/
 
 ## 隐私
 
-- **没有任何统计、上报、埋点代码。** 网络出口只有两处：① 把放行的 DNS 查询转发给你设置的上游解析器；② 你**主动配置并开启** AI 审查时，向你自己填写的 API 地址发请求（未配置 Key 时完全不发）；
+- **没有任何统计、上报、埋点代码。** 网络出口只有三处：① 把放行的 DNS 查询转发给你设置的上游解析器；② 你**主动配置并开启** AI 审查时，向你自己填写的 API 地址发请求（未配置 Key 时完全不发）；③ 每周一次向 GitHub 的公开接口取「最新版本号」，只发一个 GET，不带任何设备信息（设置里可以关掉）；
 - 不采集任何数据，没有服务器，没有账号；
 - **界面控件的文字内容永远不会出现在界面、通知栏或日志里** —— 代码里有白名单强制过滤，即使以后写错了也带不出去；
 - OCR 的截图**不落盘、不上传**，用完即回收；识别模型在本地运行；
-- **AI 审查只发送"放行的域名"**（一次最多 400 个），不发送截图、不发送 App 包名、不发送界面文字；
+- **AI 审查只发送"放行的域名"**（一次最多 800 个，域名多于上限时按会话轮流送审），不发送截图、不发送 App 包名、不发送界面文字；
 - 域名记录与累计数只写在 App 私有目录的 `dnslog.tsv`，随时可清空，不会上传；
 - **「导出并发送」只在你点的那一下把名单交给系统邮件客户端**（收件人默认作者邮箱），发什么、发给谁，发送前你都能改；不点就什么都不会发；
 - 全部代码与规则都在本地，可自行审计。
@@ -302,6 +308,24 @@ app/src/main/assets/
 
 **Build.** JDK 17 + Android SDK 34: `./gradlew assembleRelease`. APK is ~28 MB because of the bundled OCR runtime and model (arm64 only); the README explains how to drop that layer and get back under 1 MB. The repository contains no signing key, so the release output is **unsigned** — sign it yourself. Android Gradle Plugin rejects non-ASCII project paths; see `gradle.properties` for a junction/symlink workaround.
 
-**Privacy.** No analytics, no telemetry, no servers, no accounts. The only network activity is forwarding allowed DNS queries to your upstream resolver, plus an optional request to the API endpoint you configure yourself. On-screen text from other apps is never displayed, stored or logged — a hard-coded allow-list enforces this in code. OCR screenshots never leave memory. AI review sends only allowed domain names — no screenshots, no package names, no UI text.
+**Privacy.** No analytics, no telemetry, no servers, no accounts. The only network activity is forwarding allowed DNS queries to your upstream resolver, an optional request to the API endpoint you configure yourself, and one weekly GET to the public GitHub API for the latest release tag (no device data, can be turned off in settings). On-screen text from other apps is never displayed, stored or logged — a hard-coded allow-list enforces this in code. OCR screenshots never leave memory. AI review sends only allowed domain names — no screenshots, no package names, no UI text.
 
 **Disclaimer.** Provided for personal, educational use. It does not modify any third-party app, does not crack or bypass paid content, and comes with no warranty; you are responsible for how you use it.
+
+---
+
+## 支持作者
+
+如果 disAD 帮你挡住了那些烦人的广告，可以请我喝杯咖啡。
+
+**赞助完全自愿，不影响任何功能，也不解锁任何东西。**
+
+<p align="center">
+  <img src="docs/sponsor-alipay.jpg" width="190" alt="支付宝">
+  &nbsp;&nbsp;&nbsp;
+  <img src="docs/sponsor-wechat.png" width="190" alt="微信支付">
+</p>
+
+<p align="center">觉得软件有用，赞助一下作者吧 🙂</p>
+
+<p align="center"><sub>If disAD saves you from ads, you can buy the author a coffee. Sponsorship is optional and unlocks nothing.</sub></p>

@@ -3,10 +3,7 @@ package com.kalvsupu.disad
 import android.content.Context
 import android.content.SharedPreferences
 
-/**
- */
 object Prefs {
-
     const val NAME = "bk_lite"
 
     // ---------------- 作用范围（三个系别） ----------------
@@ -55,6 +52,7 @@ object Prefs {
     const val KEY_API_EVERY = "api_every"
     /** 累计拦截域名达到这个数时审查一次（默认 10000） */
     const val KEY_API_THRESHOLD = "api_threshold"
+    const val KEY_API_AGGRESSIVE = "api_aggressive"
     const val KEY_API_STATUS = "api_status"
     const val KEY_API_LAST_AT = "api_last_at"
     const val KEY_API_LAST_SESSION = "api_last_session"
@@ -88,8 +86,6 @@ object Prefs {
         "com.baidu.vvideo"
     )
 
-    /**
-     */
     val PDD_PACKAGES: List<String> = listOf(
         "com.xunmeng.pinduoduo",
         "com.xunmeng.pinduoduo.lite",
@@ -102,8 +98,6 @@ object Prefs {
     // ---------------- 系别 ----------------
     fun scopeBaidu(ctx: Context) = sp(ctx).getBoolean(KEY_SCOPE_BAIDU, true)
 
-    /**
-     */
     fun scopeOther(ctx: Context): Boolean {
         val sp = sp(ctx)
         if (!sp.contains(KEY_SCOPE_OTHER) && !sp.contains(KEY_SCOPE_BAIDU)) return true
@@ -143,6 +137,32 @@ object Prefs {
     fun apiModel(ctx: Context) = sp(ctx).getString(KEY_API_MODEL, DEFAULT_API_MODEL) ?: DEFAULT_API_MODEL
     fun apiEvery(ctx: Context) = sp(ctx).getInt(KEY_API_EVERY, 5)
     fun apiThreshold(ctx: Context) = sp(ctx).getInt(KEY_API_THRESHOLD, 10000)
+
+    // 积极模式：把「看着像广告」的放行域名也交给模型判，判定更严（默认关闭，避免误伤）
+    const val KEY_UPDATE_ENABLED = "update_check_enabled"
+    const val KEY_UPDATE_LAST_CHECK = "update_last_check_at"
+    const val KEY_UPDATE_LATEST = "update_latest_tag"
+
+    fun updateCheck(ctx: Context) = sp(ctx).getBoolean(KEY_UPDATE_ENABLED, true)
+
+    fun setUpdateCheck(ctx: Context, v: Boolean) {
+        sp(ctx).edit().putBoolean(KEY_UPDATE_ENABLED, v).apply()
+    }
+
+    fun updateLastCheckAt(ctx: Context) = sp(ctx).getLong(KEY_UPDATE_LAST_CHECK, 0L)
+
+    fun setUpdateLastCheckAt(ctx: Context, at: Long) {
+        sp(ctx).edit().putLong(KEY_UPDATE_LAST_CHECK, at).apply()
+    }
+
+    fun updateLatest(ctx: Context) = sp(ctx).getString(KEY_UPDATE_LATEST, "") ?: ""
+
+    fun setUpdateLatest(ctx: Context, tag: String) {
+        sp(ctx).edit().putString(KEY_UPDATE_LATEST, tag).apply()
+    }
+    fun apiAggressive(ctx: Context) = sp(ctx).getBoolean(KEY_API_AGGRESSIVE, true)
+    fun setApiAggressive(ctx: Context, v: Boolean) =
+        sp(ctx).edit().putBoolean(KEY_API_AGGRESSIVE, v).apply()
     fun apiStatus(ctx: Context) = sp(ctx).getString(KEY_API_STATUS, "") ?: ""
     fun setApiStatus(ctx: Context, v: String) =
         sp(ctx).edit().putString(KEY_API_STATUS, v).apply()
@@ -183,8 +203,6 @@ object Prefs {
     }
 
     /**
-     */
-    /**
      * 作用范围的一次性迁移。
      *
      * ★ 只在"三个范围键完全不存在"（真正的新装/极老版本）时才写默认值；
@@ -218,8 +236,6 @@ object Prefs {
         return if (parts.isEmpty()) "未选择任何范围" else parts.joinToString(" + ")
     }
 
-    /**
-     */
     fun scopePackages(ctx: Context): List<String> {
         if (scopeOther(ctx)) return emptyList()          // 全局
         val out = LinkedHashSet<String>()

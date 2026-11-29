@@ -11,17 +11,20 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
 
-/**
- */
 object ApiReview {
-
     private const val TAG = "disAD"
     private const val CONNECT_TIMEOUT_MS = 20_000
     /** 聊天读超时：400 个域名 + 2000 token，真机上 20~60 秒很常见 */
     private const val READ_TIMEOUT_MS = 120_000
     /** 模型列表读超时 */
     private const val LIST_TIMEOUT_MS = 30_000
-    private const val MAX_DOMAINS_PER_ROUND = 400
+    private const val MAX_DOMAINS_PER_ROUND = 800
+
+    /** 严格模式下，名字带这些片段的放行域名一定进候选（只影响排序，判不判还是模型说了算） */
+    private val SUSPECT_WORDS = listOf(
+        "adserver", "adservice", "adsystem", "advert", "adclick", "adx", "ads.",
+        "promo", "track", "beacon", "analytics", "affiliate", "cpc", "union", "report"
+    )
     private const val CHANNEL_AI = "disad_ai_review"
     private const val NOTIF_AI_ID = 1004
     /** 两次审查的最小间隔：防止同一轮重复触发 */
@@ -82,8 +85,6 @@ object ApiReview {
         runAsync(ctx, "手动触发", manual = true)
     }
 
-    /**
-     */
     private fun notify(ctx: Context, title: String, text: String, ongoing: Boolean) {
         try {
             val nm = ctx.getSystemService(android.app.NotificationManager::class.java) ?: return
@@ -141,11 +142,11 @@ object ApiReview {
             } finally {
                 busy = false
                 Prefs.setApiLastReviewAt(app, System.currentTimeMillis())
-                Prefs.setApiLastSession(app, DnsLog.totalSessions)
+                if (!manual) Prefs.setApiLastSession(app, DnsLog.totalSessions)
                 Prefs.setApiLastBlocked(
                     app,
                     try {
-                        DnsLog.entries().count { it.blocked }
+                        BlockStats.blockedCount().toInt()
                     } catch (_: Throwable) {
                         0
                     }
@@ -161,10 +162,29 @@ object ApiReview {
         if (entries.isEmpty()) return 0
 
         // 只问"放行的"域名（已拦的不需要再问），按出现次数从高到低
-        val candidates = entries.asSequence()
+        val aggressive = Prefs.apiAggressive(ctx)
+        val allowedSeq = entries.asSequence()
             .filter { !it.blocked }
             .sortedByDescending { it.count }
-            .map { it.domain }
+
+        // 积极模式：先把「名字就像广告/追踪」的挑出来放前面，保证它们一定进候选
+        val suspects = if (aggressive) {
+            allowedSeq.filter { d -> SUSPECT_WORDS.any { d.domain.contains(it, ignoreCase = true) } }
+                .map { it.domain }
+                .take(MAX_DOMAINS_PER_ROUND)
+                .toList()
+        } else {
+            emptyList()
+        }
+
+        // 放行域名可能多于单轮上限：用会话数做游标轮转，几轮下来能覆盖全部
+        val allAllowed = allowedSeq.map { it.domain }.distinct().toList()
+        val ordered = if (allAllowed.size <= MAX_DOMAINS_PER_ROUND) allAllowed else {
+            val start = (DnsLog.totalSessions * 137) % allAllowed.size
+            allAllowed.drop(start) + allAllowed.take(start)
+        }
+        val candidates = (suspects + ordered)
+            .distinct()
             .take(MAX_DOMAINS_PER_ROUND)
             .toList()
         if (candidates.isEmpty()) return 0
@@ -177,7 +197,7 @@ object ApiReview {
         val body = JSONObject().apply {
             put("model", model)
             put("temperature", 0.0)
-            put("max_tokens", 2000)
+            put("max_tokens", 3000)
             put(
                 "messages",
                 org.json.JSONArray().apply {
@@ -186,9 +206,17 @@ object ApiReview {
                             put("role", "system")
                             put(
                                 "content",
-                                "你是广告域名判定器。用户会给出一批域名，请判断哪些是广告/推广/追踪类域名。" +
-                                    "只输出判定为广告或追踪的域名，每行一个，不要编号、不要解释、不要标点。" +
-                                    "拿不准的一律不要输出。如果没有任何一个，输出空。"
+                                if (aggressive) {
+                                    "你是广告域名判定器，当前为严格模式。请尽量找出属于广告/推广/追踪/返利/联盟/统计上报的域名，" +
+                                        "包括广告素材 CDN、曝光打点、归因上报。但绝不能把登录、支付、短信、地图、系统更新、" +
+                                        "应用商店、风控校验、通用图床这类会导致功能坏掉的域名算进去。" +
+                                        "只输出判定为广告或追踪的域名，每行一个，不要编号、不要解释、不要标点。" +
+                                        "宁可漏掉正常域名，也不要误伤功能域名。"
+                                } else {
+                                    "你是广告域名判定器。用户会给出一批域名，请判断哪些是广告/推广/追踪类域名。" +
+                                        "只输出判定为广告或追踪的域名，每行一个，不要编号、不要解释、不要标点。" +
+                                        "拿不准的一律不要输出。如果没有任何一个，输出空。"
+                                }
                             )
                         }
                     )
@@ -225,8 +253,6 @@ object ApiReview {
 
     private fun post(url: String, key: String, body: String): String = post(url, key, body, READ_TIMEOUT_MS)
 
-    /**
-     */
     private fun post(url: String, key: String, body: String, readTimeoutMs: Int): String {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -297,8 +323,6 @@ object ApiReview {
             .map { it.trim().trim('`', '-', '*', ' ', '.', ',', '，', '。', '"', '\'') }
             .filter { looksLikeDomain(it) }
     }
-    /**
-     */
     fun testConnection(ctx: Context, model: String, onResult: (Boolean, String) -> Unit) {
         val base = Prefs.apiBase(ctx).trimEnd('/')
         val key = Prefs.apiKey(ctx)
@@ -336,8 +360,6 @@ object ApiReview {
         }
     }
 
-    /**
-     */
     fun listModels(ctx: Context, onResult: (List<String>, String?) -> Unit) {
         val base = Prefs.apiBase(ctx).trimEnd('/')
         val key = Prefs.apiKey(ctx)

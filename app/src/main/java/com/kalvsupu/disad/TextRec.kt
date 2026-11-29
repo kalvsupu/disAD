@@ -9,10 +9,7 @@ import android.os.SystemClock
 import android.util.Log
 import java.nio.FloatBuffer
 
-/**
- */
 object TextRec {
-
     private const val TAG = "disAD"
     private const val MODEL = "ocr/rec.onnx"
     private const val DICT = "ocr/dict.txt"
@@ -122,8 +119,6 @@ object TextRec {
         }
     }
 
-    /**
-     */
     private fun stretch(px: IntArray) {
         val hist = IntArray(256)
         for (c in px) {

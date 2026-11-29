@@ -76,10 +76,10 @@
 
 本文所有结论都来自**本机实测**，方法是一个只记录、不拦截的旁路工具（VpnService + 原样转发 DNS 报文，一个字节都不修改），以及一个只导出**控件属性**（类名 / id / 坐标 / 是否可点击 / 是否可见 / 文字长度）的界面结构记录器 —— 它不记录任何界面文字。
 
-本程序不采集、不上传任何数据。网络活动只有三处，且全部由你显式开启：① 把放行的 DNS 查询转发给你设置的上游解析器；② 若你自己填了大模型 API（默认关闭），定期把**放行的域名列表**发给该接口做判断，结果只回到本机；③ 你主动点「导出并发送」时，才把自动学习名单交给系统邮件客户端。拦截记录与累计数只写在本机 `dnslog.tsv`，不联网。
+本程序不采集、不上传任何数据。网络活动只有四处，且全部由你显式开启：① 把放行的 DNS 查询转发给你设置的上游解析器；② 若你自己填了大模型 API（默认关闭），定期把**放行的域名列表**（单轮最多 800 个，超出按会话轮流）发给该接口做判断，结果只回到本机；③ 你主动点「导出并发送」时，才把自动学习名单交给系统邮件客户端；④ 每周一次向 `api.github.com/repos/kalvsupu/disAD/releases/latest` 取最新版本号用于更新提醒（只发 GET，不带设备信息，可在设置里关闭）。拦截记录与累计数只写在本机 `dnslog.tsv`，不联网。
 
 > **Where these numbers come from**
 >
 > Every figure above comes from measurement on a real device, using a passive recorder (VpnService forwarding DNS packets byte-for-byte, modifying nothing) and a node-structure dumper that exports **widget attributes only** (class / id / bounds / clickable / visible / text length) and never any on-screen text.
 >
-> This project collects and uploads nothing on its own. There are exactly three network-related behaviors, all opt-in: (1) forwarding allowed DNS queries to the upstream resolver you configure; (2) if you supply your own LLM API key (off by default), periodically sending the **list of allowed domains** to that endpoint for classification — the result stays on-device; (3) handing the auto-learned list to your system mail app only when you tap "Export and send". Block records and counters are written to a local `dnslog.tsv` file and never leave the device.
+> This project collects and uploads nothing on its own. There are exactly four network-related behaviors, all opt-in: (1) forwarding allowed DNS queries to the upstream resolver you configure; (2) if you supply your own LLM API key (off by default), periodically sending the **list of allowed domains** to that endpoint for classification — the result stays on-device; (3) handing the auto-learned list to your system mail app only when you tap "Export and send". Block records and counters are written to a local `dnslog.tsv` file and never leave the device.

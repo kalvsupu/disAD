@@ -6,10 +6,7 @@ import com.kalvsupu.disad.Prefs
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
-/**
- */
 class BlockList {
-
     private companion object {
         const val TAG = "disAD"
     }
@@ -42,7 +39,6 @@ class BlockList {
 
     val size: Int get() = domains.size
 
-    // ==================================================================
     //  加载
     fun load(
         ctx: Context,
@@ -98,7 +94,6 @@ class BlockList {
         )
     }
 
-    // ==================================================================
     //  判定
     /** 高频路径：不加锁、不建字符串、只做包含与后缀比较 */
     fun isBlocked(host: String): Boolean {
@@ -108,8 +103,6 @@ class BlockList {
         return matchParent(domains, host) != null
     }
 
-    /**
-     */
     fun explain(rawHost: String): String? {
         val host = rawHost.trim().lowercase()
         if (host.isEmpty()) return null
@@ -127,7 +120,6 @@ class BlockList {
         return null
     }
 
-    // ==================================================================
     //  内部
     private fun matchParent(set: MutableSet<String>, host: String): String? {
         var h = host
@@ -139,8 +131,6 @@ class BlockList {
         }
     }
 
-    /**
-     */
     private fun matchesKeyword(host: String): Boolean {
         val labels = host.split('.')
         for (lab in labels) {
@@ -224,7 +214,6 @@ class BlockList {
         return d
     }
 
-    // ==================================================================
     //  关键字表
     /** ① 品牌词：按「标签前缀」匹配（mobads / gdtimg / adsmind …） */
     private val KEYWORDS_LABEL: List<String> = listOf(
@@ -241,12 +230,8 @@ class BlockList {
         "advert", "toutiao", "kwai", "bytescm"
     )
 
-    /**
-     */
     private val KEYWORDS_EXACT: List<String> = listOf("ads", "adx")
 
-    /**
-     */
     private val KEYWORDS_DOTS: List<List<String>> = listOf(
         "gdt.qq.com".split('.'),
         "v.gdt".split('.'),
