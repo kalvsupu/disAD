@@ -385,7 +385,74 @@ class SkipAdAccessibilityService : AccessibilityService() {
         if (pkg.isEmpty()) return false
         if (pkg == packageName) return false
         if (SYSTEM_PACKAGES.contains(pkg)) return false
+        // ★ 桌面绝对不能碰：桌面上的东西全是用户自己的（图标、文件夹、便签、图标名字里带"跳过"的 App），
+        //   荣耀/华为桌面被误点就是这一类——点了会把人送回桌面或直接打开别的 App，
+        //   表现成"回不到多任务页 + 一直弹已跳过"。
+        if (isLauncher(pkg)) return false
         return Prefs.inScope(this, pkg)
+    }
+
+    /** 已知的桌面包名（各家 OEM 手写一份，宁可多列不能少列） */
+    private val LAUNCHER_PACKAGES = setOf(
+        "com.hihonor.android.launcher",              // 荣耀 MagicOS
+        "com.huawei.android.launcher",               // 华为 EMUI / HarmonyOS
+        "com.miui.home",                             // 小米 MIUI / HyperOS
+        "com.android.launcher",
+        "com.android.launcher2",
+        "com.android.launcher3",
+        "com.google.android.apps.nexuslauncher",     // Pixel
+        "com.google.android.launcher",
+        "com.oppo.launcher",
+        "com.coloros.launcher",                      // OPPO / 一加 ColorOS
+        "com.oplus.launcher",
+        "com.bbk.launcher2",                         // vivo
+        "com.vivo.launcher",
+        "com.sec.android.app.launcher",              // 三星
+        "com.meizu.flyme.launcher",                  // 魅族
+        "cn.nubia.launcher",                         // 努比亚
+        "com.zte.launcher",                          // 中兴
+        "com.motorola.launcher3",
+        "com.motorola.launcher",
+        "com.sonyericsson.home",
+        "com.tcl.launcher",
+        "com.transsion.XOSLauncher",                 // 传音
+        "com.transsion.hilauncher",
+        "com.lenovo.launcher",                       // 联想
+        "com.gionee.launcher",                       // 金立
+        "com.hisense.launcher",                      // 海信
+        "com.smartisan.launcher",                    // 坚果
+        "com.android.launcher4"
+    )
+
+    private var launcherCache: Set<String> = emptySet()
+    private var launcherCacheAt = 0L
+
+    /** 系统当前注册的「桌面」——不靠包名猜，直接问系统 */
+    private fun systemLaunchers(): Set<String> {
+        val now = SystemClock.uptimeMillis()
+        if (launcherCache.isNotEmpty() && now - launcherCacheAt < 60_000L) return launcherCache
+        launcherCacheAt = now
+        launcherCache = try {
+            val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            packageManager.queryIntentActivities(i, 0)
+                .mapNotNull { it.activityInfo?.packageName }
+                .toSet()
+        } catch (_: Throwable) {
+            launcherCache
+        }
+        Log.i(TAG, "系统桌面：${launcherCache.joinToString()}")
+        return launcherCache
+    }
+
+    private fun isLauncher(pkg: String): Boolean {
+        if (pkg.isEmpty()) return false
+        if (LAUNCHER_PACKAGES.contains(pkg)) return true
+        if (systemLaunchers().contains(pkg)) return true
+        // 名字兜底：xxx.launcher / xxx.launcher3 / xxxLauncher
+        val p = pkg.lowercase()
+        return p.endsWith(".launcher") || p.contains(".launcher.") ||
+                p.endsWith("launcher") || p.contains("launcher3") ||
+                p.contains("unihome")          // 荣耀 MagicOS 的桌面进程
     }
 
     private val SYSTEM_PACKAGES = setOf(
@@ -460,6 +527,8 @@ class SkipAdAccessibilityService : AccessibilityService() {
         val rootPkg = pkgOf(root)
         if (rootPkg == packageName) return
         if (SYSTEM_PACKAGES.contains(rootPkg)) return
+        // ★ 桌面再挡一道：这条路径的 rootPkg 可能是"另一个窗口"的包，光靠事件来源不够
+        if (isLauncher(rootPkg)) return
         if (!Prefs.inScope(this, rootPkg)) return
 
         // 真正看到了一个目标 App 的界面
