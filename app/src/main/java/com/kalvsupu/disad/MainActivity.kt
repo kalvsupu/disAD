@@ -39,6 +39,7 @@ class MainActivity : Activity() {
         const val REQ_VPN = 1001
         const val REQ_NOTIF = 1002
         const val REQ_SAVE_LOG = 1003
+        const val REQ_SAVE_DIAG = 1004
         const val RELEASES_URL = "https://github.com/kalvsupu/disAD/releases/latest"
 
         /** 自动学习域名导出：至少这么多个才值得发给作者共建规则库 */
@@ -55,25 +56,25 @@ class MainActivity : Activity() {
     /** 程序化改 Switch 时抑制回调，避免两个互斥开关互相触发 */
     private var syncingSwitches = false
 
-    private val cPrimary get() = Color.parseColor(if (dark) "#5B9BFF" else "#1E63D8")
-    private val cDanger get() = Color.parseColor(if (dark) "#FF6B6B" else "#D9363E")
-    private val cOk get() = Color.parseColor(if (dark) "#3DDC84" else "#0F9D58")
-    private val cText get() = Color.parseColor(if (dark) "#E6E8EB" else "#1F2329")
-    private val cSubText get() = Color.parseColor(if (dark) "#9BA1AC" else "#6B7280")
-    private val cCard get() = Color.parseColor(if (dark) "#1E2126" else "#FFFFFF")
-    private val cBg get() = Color.parseColor(if (dark) "#101215" else "#F2F4F7")
-    private val cLine get() = Color.parseColor(if (dark) "#1FFFFFFF" else "#14000000")
-    private val cSoft get() = Color.parseColor(if (dark) "#1B2A44" else "#EDF2FC")
+    private val cPrimary get() = Color.parseColor(if (dark) "#8AB4FF" else "#356AE6")
+    private val cDanger get() = Color.parseColor(if (dark) "#FF8585" else "#D9414E")
+    private val cOk get() = Color.parseColor(if (dark) "#65D99A" else "#16845B")
+    private val cText get() = Color.parseColor(if (dark) "#EDF1F7" else "#172033")
+    private val cSubText get() = Color.parseColor(if (dark) "#A9B2C1" else "#687386")
+    private val cCard get() = Color.parseColor(if (dark) "#1B2230" else "#FFFFFF")
+    private val cBg get() = Color.parseColor(if (dark) "#101722" else "#F4F6FA")
+    private val cLine get() = Color.parseColor(if (dark) "#26384D" else "#E5EAF2")
+    private val cSoft get() = Color.parseColor(if (dark) "#243247" else "#EEF3FC")
 
     private fun adaptColor(hex: String): String {
         if (!dark) return hex
         return when (hex.uppercase()) {
-            "#1F2329" -> "#E6E8EB"
-            "#6B7280" -> "#9BA1AC"
-            "#DC2626" -> "#FF6B6B"
-            "#1E63D8" -> "#5B9BFF"
-            "#0F9D58" -> "#3DDC84"
-            "#F2F4F7" -> "#101215"
+            "#1F2329" -> "#EDF1F7"
+            "#6B7280" -> "#A9B2C1"
+            "#DC2626" -> "#FF8585"
+            "#1E63D8" -> "#8AB4FF"
+            "#0F9D58" -> "#65D99A"
+            "#F2F4F7" -> "#101722"
             "#B45309" -> "#FFB86B"
             "#8A5A17" -> "#E4C79B"
             "#9AA1AC" -> "#9BA1AC"
@@ -102,6 +103,8 @@ class MainActivity : Activity() {
     private lateinit var scopePddSwitch: Switch
     private lateinit var skipToastSwitch: Switch
     private lateinit var ocrSwitch: Switch
+    private lateinit var shizukuSwitch: Switch
+    private var shizukuStatusView: TextView? = null
     private lateinit var bootSwitch: Switch
 
     private lateinit var upstreamEdit: EditText
@@ -215,6 +218,11 @@ class MainActivity : Activity() {
         super.onResume()
         handler.post(ticker)
         maybePromptAccessibility()
+        try {
+            Diagnostics.noteA11yState(this, "界面 onResume")
+            A11yStateMonitor.checkNow(this, "界面 onResume")
+        } catch (_: Throwable) {
+        }
     }
 
     override fun onPause() {
@@ -369,6 +377,10 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_SAVE_LOG) {
             if (resultCode == RESULT_OK) writeLogTo(data?.data)
+            return
+        }
+        if (requestCode == REQ_SAVE_DIAG) {
+            if (resultCode == RESULT_OK) writeDiagTo(data?.data)
             return
         }
         if (requestCode != REQ_VPN) return
@@ -722,6 +734,14 @@ class MainActivity : Activity() {
                 a11yActionView.text = "最近动作：" + SkipAdAccessibilityService.lastAction
             }
         }
+        shizukuStatusView?.let { v ->
+            try {
+                val st = ShizukuWriteBack.statusShort(this)
+                v.text = "Shizuku 状态：$st" + if (Prefs.shizukuWriteBack(this)) "" else "（自动写回未开启）"
+                v.setTextColor(if (st.startsWith("已授权")) cOk else cSubText)
+            } catch (_: Throwable) {
+            }
+        }
 
         // AI 审查状态
         if (::apiStatusView.isInitialized) {
@@ -1069,6 +1089,53 @@ class MainActivity : Activity() {
         try {
             contentResolver.openOutputStream(uri)?.use { out ->
                 out.write(DnsLog.toText().toByteArray(Charsets.UTF_8))
+                out.flush()
+            }
+            toast("已导出，可在文件管理器的「下载」里找到")
+        } catch (t: Throwable) {
+            toast("写入失败：${t.message}")
+        }
+    }
+
+    /** 诊断日志：先把记录范围说清楚、提醒自查隐私，再走系统文件选择器导出 */
+    private fun exportDiagLog() {
+        try {
+            Diagnostics.init(this)
+            val sizeKb = Diagnostics.sizeBytes(this) / 1024
+            AlertDialog.Builder(this, dialogTheme())
+                .setTitle("导出诊断日志")
+                .setMessage(
+                    "无障碍被系统关掉的问题，请这样导出：\n" +
+                        "1. 复现问题后，立刻回到 disAD；\n" +
+                        "2. 点「继续导出」，选保存位置（一般存到「下载」）；\n" +
+                        "3. 把导出的 disAD-diag-log.txt 发给作者。\n\n" +
+                        "日志只含时间、事件类型、异常堆栈、版本和机型，" +
+                        "不含窗口文字、屏幕内容和你的其他数据（当前约 ${sizeKb} KB）。"
+                )
+                .setPositiveButton("继续导出") { _, _ ->
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TITLE, "disAD-diag-log.txt")
+                    }
+                    try {
+                        startActivityForResult(intent, REQ_SAVE_DIAG)
+                    } catch (t: Throwable) {
+                        toast("导出失败：${t.message}")
+                    }
+                }
+                .setNegativeButton("取消", null)
+                .show()
+        } catch (t: Throwable) {
+            toast("打开失败：${t.message}")
+        }
+    }
+
+    private fun writeDiagTo(uri: Uri?) {
+        if (uri == null) return
+        try {
+            contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(Diagnostics.buildReport(this).toByteArray(Charsets.UTF_8))
                 out.flush()
             }
             toast("已导出，可在文件管理器的「下载」里找到")
@@ -1454,16 +1521,27 @@ class MainActivity : Activity() {
     private fun buildUi(): View {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(16), dp(14), dp(28))
+            setPadding(dp(18), dp(18), dp(18), dp(30))
         }
 
         // ---------- ① 顶部标题 ----------
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(cPrimary, 14)
-            setPadding(dp(18), dp(16), dp(18), dp(16))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(
+                    Color.parseColor(if (dark) "#203F8F" else "#2456D8"),
+                    Color.parseColor(if (dark) "#5540A8" else "#6548DE")
+                )
+            ).apply {
+                cornerRadius = dp(22).toFloat()
+                setStroke(dp(1), Color.parseColor(if (dark) "#405BA8" else "#3B66E2"))
+            }
+            elevation = dp(5).toFloat()
+            setPadding(dp(20), dp(20), dp(20), dp(20))
         }
-        header.addView(label("disAD", 22f, "#FFFFFF", true))
+        header.addView(label("AD SHIELD  /  ON-DEVICE", 10f, "#D5E2FF", true).apply { setLetterSpacing(0.12f) })
+        header.addView(label("disAD", 28f, "#FFFFFF", true).apply { setPadding(0, dp(8), 0, dp(2)) })
         header.addView(
             label("免 Root · DNS 拦截 + 无障碍兜底", 12f, "#C7DBFF", false)
                 .apply { setPadding(0, dp(2), 0, 0) }
@@ -1472,12 +1550,16 @@ class MainActivity : Activity() {
 
         // ---------- ② 状态卡片 ----------
         val statusCard = card(root)
+        val statusAccent = View(this).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(cPrimary, cOk)).apply { cornerRadius = dp(3).toFloat() }
+        }
+        statusCard.addView(statusAccent, 0, matchHeight(4))
         statusTitleView = label("○ 拦截已停止", 17f, "#6B7280", true)
         statusCard.addView(statusTitleView)
 
         val statRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(10), 0, 0)
+            setPadding(0, dp(14), 0, 0)
         }
         statBlockedView = bigNumber("0", cPrimary)
         statSkippedView = bigNumber("0", cOk)
@@ -1520,7 +1602,7 @@ class MainActivity : Activity() {
             text = "启动跳过"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
             setTextColor(0xFFFFFFFF.toInt())
-            background = rounded(cPrimary, 12)
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(cPrimary, Color.parseColor(if (dark) "#7258E8" else "#6A4BE4"))).apply { cornerRadius = dp(15).toFloat() }
             stateListAnimator = null
             setOnClickListener { toggleA11y() }
         }
@@ -1633,6 +1715,49 @@ class MainActivity : Activity() {
             "无障碍找不到跳过键时，截图 + 本地识别（功耗可忽略）",
             Prefs.ocrFallback(this)
         )
+        shizukuSwitch = switchRow(
+            a11yCard, Prefs.KEY_SHIZUKU_WRITEBACK,
+            "Shizuku 自动写回（可选）",
+            "系统把 disAD 的无障碍服务关掉时，自动把它写回系统设置（需另装 Shizuku 并授权，默认关闭）",
+            Prefs.shizukuWriteBack(this)
+        )
+        shizukuStatusView = label("", 11f, "#6B7280", false).apply {
+            setPadding(0, dp(4), 0, 0)
+        }
+        a11yCard.addView(shizukuStatusView, matchWrap())
+        buttonRow(
+            a11yCard,
+            smallButton("请求 Shizuku 授权") {
+                try {
+                    if (!ShizukuWriteBack.isInstalled(this)) {
+                        toast("未安装 Shizuku（本 App 不附带，请先到 GitHub 安装）")
+                    } else if (!ShizukuWriteBack.isBinderAlive()) {
+                        toast("Shizuku 服务未运行：请先启动 Shizuku 服务")
+                    } else {
+                        ShizukuWriteBack.requestPermission()
+                        toast("已请求 Shizuku 授权，请在弹窗里允许 disAD")
+                    }
+                } catch (t: Throwable) {
+                    toast("请求授权失败：${t.message}")
+                }
+            },
+            smallButton("安装 / 打开 Shizuku") {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ShizukuWriteBack.SHIZUKU_RELEASES)))
+                } catch (t: Throwable) {
+                    toast("无法打开浏览器：${t.message}")
+                }
+            }
+        )
+        buttonRow(
+            a11yCard,
+            smallButton("立即写回一次") {
+                ShizukuWriteBack.writeBack(this, "用户手动点击", auto = false) { r ->
+                    toast(if (r.ok) "写回成功：${r.message.take(80)}" else "写回失败：${r.message.take(120)}")
+                    refreshStatus()
+                }
+            }
+        )
         // 「记录全部域名」已并入常态：域名记录是「查看域名记录」和「自动学习」共同的
         // 数据来源，做成开关只会让用户不小心关掉、然后在别处看到一片空白。
 
@@ -1654,6 +1779,16 @@ class MainActivity : Activity() {
         buttonRow(
             toolCard,
             smallButton("电池白名单") { requestIgnoreBatteryOptimization() }
+        )
+        buttonRow(
+            toolCard,
+            smallButton("导出诊断日志") { exportDiagLog() }
+        )
+        toolCard.addView(
+            label(
+                "无障碍反复被系统关掉时：复现问题后立刻点这里导出，把文件发给作者。",
+                11f, "#6B7280", false
+            ).apply { setPadding(0, dp(8), 0, 0) }
         )
 
         // ---------- ⑤d 外观与通知 ----------
@@ -1840,6 +1975,8 @@ class MainActivity : Activity() {
 
         return ScrollView(this).apply {
             setBackgroundColor(cBg)
+            clipToPadding = false
+            isFillViewport = true
         // 深色模式：状态栏/导航栏跟着变暗，图标转白
         try {
             window.statusBarColor = cBg
@@ -1866,8 +2003,9 @@ class MainActivity : Activity() {
     ): LinearLayout {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(cCard, 14)
-            setPadding(dp(16), dp(12), dp(16), dp(12))
+            background = rounded(cCard, 18).apply { setStroke(dp(1), cLine) }
+            elevation = dp(2).toFloat()
+            setPadding(dp(18), dp(16), dp(18), dp(16))
         }
         parent.addView(box, matchWrap(topMargin = 12))
 
@@ -1878,6 +2016,7 @@ class MainActivity : Activity() {
         val titleView = label(title, 15f, "#1F2329", true)
             .apply { layoutParams = weightParams(1f) }
         val arrow = label(if (initiallyOpen) "▾" else "▸", 14f, "#6B7280", false)
+        head.addView(View(this).apply { background = rounded(cPrimary, 3) }, LinearLayout.LayoutParams(dp(4), dp(18)).apply { rightMargin = dp(10) })
         head.addView(titleView)
         head.addView(arrow)
         box.addView(head)
@@ -1907,14 +2046,15 @@ class MainActivity : Activity() {
     private fun card(parent: LinearLayout, title: String? = null): LinearLayout {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(cCard, 14)
-            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = rounded(cCard, 18).apply { setStroke(dp(1), cLine) }
+            elevation = dp(2).toFloat()
+            setPadding(dp(18), dp(16), dp(18), dp(16))
         }
         parent.addView(box, matchWrap(topMargin = 12))
         if (title != null) {
             box.addView(
-                label(title, 13f, "#1E63D8", true)
-                    .apply { setPadding(0, 0, 0, dp(6)) }
+                label(title, 14f, "#1E63D8", true)
+                    .apply { setPadding(0, 0, 0, dp(8)) }
             )
         }
         return box
@@ -1926,6 +2066,7 @@ class MainActivity : Activity() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
             setTextColor(Color.parseColor(adaptColor(color)))
             if (bold) setTypeface(typeface, Typeface.BOLD)
+            includeFontPadding = false
             setLineSpacing(dp(3).toFloat(), 1f)
         }
 
@@ -1940,8 +2081,12 @@ class MainActivity : Activity() {
     private fun statColumn(number: TextView, caption: String): LinearLayout =
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(cSoft, 10)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(if (number.currentTextColor == cOk) {
+                Color.parseColor(if (dark) "#18382F" else "#E8F7F0")
+            } else {
+                Color.parseColor(if (dark) "#1C3152" else "#EAF0FF")
+            }, 16)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
             addView(number)
             addView(
                 label(caption, 11f, "#6B7280", false)
@@ -2028,6 +2173,13 @@ class MainActivity : Activity() {
                           else "OCR 兜底已关闭"
                       )
                   }
+                  Prefs.KEY_SHIZUKU_WRITEBACK -> {
+                      toast(
+                          if (checked) "Shizuku 自动写回已开启：系统关掉 disAD 无障碍时会自动写回（需已授权 Shizuku）"
+                          else "Shizuku 自动写回已关闭"
+                      )
+                      refreshStatus()
+                  }
                   Prefs.KEY_SKIP_TOAST -> toast(
                       if (checked) "以后每跳过一个广告都会提示" else "已关闭跳过提示"
                   )
@@ -2056,7 +2208,9 @@ class MainActivity : Activity() {
             isAllCaps = false
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setTextColor(cPrimary)
-            background = rounded(cSoft, 10)
+            background = rounded(cSoft, 12).apply { setStroke(dp(1), cLine) }
+            stateListAnimator = null
+            minHeight = dp(42)
             setOnClickListener { onClick() }
         }
 
@@ -2066,7 +2220,9 @@ class MainActivity : Activity() {
             isAllCaps = false
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             setTextColor(Color.WHITE)
-            background = rounded(cPrimary, 12)
+            background = rounded(cPrimary, 14)
+            stateListAnimator = null
+            minHeight = dp(46)
             setOnClickListener { onClick() }
         }
 
@@ -2100,6 +2256,9 @@ class MainActivity : Activity() {
         et.minLines = minLines
         et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         et.setTextColor(cText)
+        et.setHintTextColor(cSubText)
+        et.setPadding(dp(12), dp(9), dp(12), dp(9))
+        et.background = rounded(cSoft, 12).apply { setStroke(dp(1), cLine) }
         parent.addView(et)
         return et
     }

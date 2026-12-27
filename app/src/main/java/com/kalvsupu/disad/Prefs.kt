@@ -69,6 +69,9 @@ object Prefs {
     const val KEY_LAST_VERSION = "last_version_code"
     const val KEY_SCOPE_MIGRATED = "scope_migrated_v2"
 
+    /** 无障碍被系统关闭时，是否用 Shizuku 自动写回（默认关闭，需用户手动开启并授权 Shizuku） */
+    const val KEY_SHIZUKU_WRITEBACK = "shizuku_writeback"
+
     const val DEFAULT_UPSTREAM = "223.5.5.5"
     const val DEFAULT_UPSTREAM2 = "119.29.29.29"
 
@@ -270,6 +273,13 @@ object Prefs {
     fun elderMode(ctx: Context) = sp(ctx).getBoolean(KEY_ELDER_MODE, false)
     fun autoAdded(ctx: Context) = sp(ctx).getString(KEY_AUTO_ADDED, "") ?: ""
     fun disclaimerAccepted(ctx: Context) = sp(ctx).getBoolean(KEY_DISCLAIMER, false)
+
+    /** Shizuku 自动写回开关（默认关） */
+    fun shizukuWriteBack(ctx: Context) = sp(ctx).getBoolean(KEY_SHIZUKU_WRITEBACK, false)
+
+    fun setShizukuWriteBack(ctx: Context, on: Boolean) {
+        sp(ctx).edit().putBoolean(KEY_SHIZUKU_WRITEBACK, on).apply()
+    }
 
     fun acceptDisclaimer(ctx: Context) {
         sp(ctx).edit().putBoolean(KEY_DISCLAIMER, true).apply()

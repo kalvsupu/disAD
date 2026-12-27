@@ -1,6 +1,7 @@
 package com.kalvsupu.disad
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
 import android.app.Notification
 import android.app.NotificationChannel
@@ -72,6 +73,15 @@ class SkipAdAccessibilityService : AccessibilityService() {
     /** 系统明确拒绝截图能力时记下原因，之后不再重试 */
     @Volatile
     private var ocrUnavailableReason: String? = null
+
+    /** 本版本没有声明截屏能力（与 XML 一致），OCR 兜底直接停用 */
+    private val NO_SHOT_REASON = "当前版本未声明截屏能力"
+
+    /** 系统实际授予的能力位（来自 accessibility_service_config.xml 的声明）：没声明的能力不调用 */
+    @Volatile
+    private var canShot = false
+    @Volatile
+    private var canGesture = false
 
     /** 模型是否正在后台初始化 */
     @Volatile
@@ -201,6 +211,25 @@ class SkipAdAccessibilityService : AccessibilityService() {
     private var currentWindowClass = ""
     private var currentPkg = ""
 
+    // ---------------- 诊断（只记事件类型与时间，不记界面内容） ----------------
+    private var diagEventsSinceLog = 0
+    private var diagWinState = 0
+    private var diagContent = 0
+    private var diagOther = 0
+    private var diagConnectCount = 0
+
+    /** 每 5 秒只读检查一次系统无障碍状态：只在状态变化时记一条（绝不写系统设置） */
+    private val a11yStateWatcher = object : Runnable {
+        override fun run() {
+            try {
+                Diagnostics.noteA11yState(this@SkipAdAccessibilityService, "服务运行中")
+            } catch (_: Throwable) {
+            }
+            uiHandler.removeCallbacks(this)
+            uiHandler.postDelayed(this, 5_000L)
+        }
+    }
+
     // 定时扫描（不依赖 App 发事件）
     private val scanHandler = Handler(Looper.getMainLooper())
     private var burstPkg = ""
@@ -240,8 +269,46 @@ class SkipAdAccessibilityService : AccessibilityService() {
         skipCount = 0
         clickCount = 0
         lastAction = "服务已连接"
+        refreshCapabilities()
+        diagConnectCount++
+        diagEventsSinceLog = 0
+        diagWinState = 0
+        diagContent = 0
+        diagOther = 0
+        Diagnostics.init(this)
+        Diagnostics.info(
+            "a11y",
+            "无障碍服务已连接（onServiceConnected，第 $diagConnectCount 次；pid=${android.os.Process.myPid()}；截屏=$canShot 手势=$canGesture）"
+        )
+        Diagnostics.logSnapshot(this, "onServiceConnected")
+        Diagnostics.noteA11yState(this, "连接时")
+        A11yStateMonitor.checkNow(this, "onServiceConnected")
+        uiHandler.removeCallbacks(a11yStateWatcher)
+        uiHandler.postDelayed(a11yStateWatcher, 5_000L)
         Log.i(TAG, "无障碍辅助已连接")
         showOngoingNotification()
+    }
+
+    /**
+     * 读系统实际授予的能力位：没声明的能力一律不调用
+     * （调用 takeScreenshot / dispatchGesture 也只会失败，还会留下异常日志）。
+     * 能力来自 accessibility_service_config.xml，不是运行时开关。
+     */
+    private fun refreshCapabilities() {
+        val caps = try {
+            getServiceInfo()?.capabilities ?: 0
+        } catch (_: Throwable) {
+            0
+        }
+        canShot = (caps and AccessibilityServiceInfo.CAPABILITY_CAN_TAKE_SCREENSHOT) != 0
+        canGesture = (caps and AccessibilityServiceInfo.CAPABILITY_CAN_PERFORM_GESTURES) != 0
+        if (!canShot) {
+            if (ocrUnavailableReason == null) ocrUnavailableReason = NO_SHOT_REASON
+            lastAction = "无障碍已连接（未声明截屏，OCR 兜底停用）"
+        } else if (ocrUnavailableReason == NO_SHOT_REASON) {
+            ocrUnavailableReason = null
+        }
+        Log.i(TAG, "无障碍能力：截屏=$canShot 手势=$canGesture")
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
@@ -253,6 +320,15 @@ class SkipAdAccessibilityService : AccessibilityService() {
         pendingWatchdog?.let { uiHandler.removeCallbacks(it) }
         pendingWatchdog = null
         ocrBusy = false
+        uiHandler.removeCallbacks(a11yStateWatcher)
+        Diagnostics.info(
+            "a11y",
+            "无障碍服务已解绑（onUnbind）：本段累计事件=$diagEventsSinceLog（窗口切换=$diagWinState 内容变化=$diagContent 其它=$diagOther），skipCount=$skipCount clickCount=$clickCount lastAction=$lastAction"
+        )
+        Diagnostics.logSnapshot(this, "onUnbind")
+        Diagnostics.noteA11yState(this, "解绑时")
+        Diagnostics.saveUnbindSnapshot(this, "onUnbind")
+        A11yStateMonitor.checkNow(this, "onUnbind")
         cancelOngoing()
         Log.i(TAG, "无障碍辅助已断开")
         notifyAccessibilityLost()
@@ -264,6 +340,14 @@ class SkipAdAccessibilityService : AccessibilityService() {
         running = true
         instance = this
         lastAction = "服务已重新连接"
+        refreshCapabilities()
+        Diagnostics.init(this)
+        Diagnostics.info("a11y", "无障碍服务重新绑定（onRebind）；截屏=$canShot 手势=$canGesture")
+        Diagnostics.logSnapshot(this, "onRebind")
+        Diagnostics.noteA11yState(this, "重新绑定时")
+        A11yStateMonitor.checkNow(this, "onRebind")
+        uiHandler.removeCallbacks(a11yStateWatcher)
+        uiHandler.postDelayed(a11yStateWatcher, 5_000L)
         Log.i(TAG, "无障碍辅助已重新连接")
         super.onRebind(intent)
     }
@@ -272,16 +356,48 @@ class SkipAdAccessibilityService : AccessibilityService() {
         running = false
         instance = null
         stopBurst()
+        uiHandler.removeCallbacks(a11yStateWatcher)
+        Diagnostics.info("a11y", "无障碍服务销毁（onDestroy）：本段累计事件=$diagEventsSinceLog")
+        Diagnostics.logSnapshot(this, "onDestroy")
+        Diagnostics.saveUnbindSnapshot(this, "onDestroy")
+        A11yStateMonitor.checkNow(this, "onDestroy")
         super.onDestroy()
     }
 
     override fun onInterrupt() {
+        Diagnostics.info("a11y", "无障碍服务被打断（onInterrupt）")
+        Diagnostics.logSnapshot(this, "onInterrupt")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        try {
+            handleAccessibilityEvent(event)
+        } catch (t: Throwable) {
+            // 主入口兜底：即使事件处理里出错，也别让服务/进程崩掉
+            // （进程一崩，系统会把无障碍判成不稳定并自动停用）
+            Diagnostics.error("a11y", "onAccessibilityEvent 处理异常（已被兜底捕获）", t)
+            Log.w(TAG, "无障碍事件处理异常：${t.message}")
+        }
+    }
+
+    /** 无障碍事件主流程：异常由 onAccessibilityEvent 统一兜底并写入诊断日志 */
+    private fun handleAccessibilityEvent(event: AccessibilityEvent) {
         // ★ 先计数：这是"系统到底有没有把事件送进来"的唯一直接证据
         eventCount++
+        diagEventsSinceLog++
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> diagWinState++
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> diagContent++
+            else -> diagOther++
+        }
+        if (diagEventsSinceLog == 1 || diagEventsSinceLog % 200 == 0) {
+            // 只记类型与数量，不记窗口文字 / 屏幕内容 / 应用内数据
+            Diagnostics.info(
+                "a11y",
+                "收到无障碍事件：本段累计=$diagEventsSinceLog（窗口切换=$diagWinState 内容变化=$diagContent 其它=$diagOther），最近类型=${event.eventType}，autoSkip=${Prefs.autoSkip(this)}，vpnRunning=${AdBlockVpnService.running}，a11yOnly=${Prefs.a11yOnly(this)}"
+            )
+        }
         if (!Prefs.autoSkip(this)) {
             logGate(event, "无障碍辅助开关是关的")
             return
@@ -359,6 +475,7 @@ class SkipAdAccessibilityService : AccessibilityService() {
             val root = rootInActiveWindow ?: return
             scan(root, currentPkg, now)
         } catch (t: Throwable) {
+            Diagnostics.error("scan", "扫描失败（tryScan）", t)
             Log.w(TAG, "扫描失败：${t.message}")
         }
     }
@@ -913,6 +1030,11 @@ class SkipAdAccessibilityService : AccessibilityService() {
     //  OCR 兜底
     private fun requestOcrFallback(pkg: String, now: Long) {
         if (Build.VERSION.SDK_INT < 30) return          // takeScreenshot 要 Android 11+
+        // 本版本没有声明截屏能力（精简声明）：OCR 兜底本来就用不了，直接停用
+        if (!canShot) {
+            if (ocrUnavailableReason == null) ocrUnavailableReason = NO_SHOT_REASON
+            return
+        }
         // 系统明确拒绝能力后不再反复尝试（避免每次扫描都白跑一遍）
         if (ocrUnavailableReason != null) return
         if (ocrBusy) return
@@ -1093,6 +1215,7 @@ class SkipAdAccessibilityService : AccessibilityService() {
         }
     }
     private fun tapAt(x: Float, y: Float): Boolean {
+        if (!canGesture) return false   // 未声明手势能力：别调 dispatchGesture（必败）
         return try {
             val path = Path().apply { moveTo(x, y) }
             val gesture = GestureDescription.Builder()
@@ -1176,6 +1299,7 @@ class SkipAdAccessibilityService : AccessibilityService() {
     }
 
     private fun gestureTap(x: Float, y: Float): Boolean {
+        if (!canGesture) return false   // 未声明手势能力：跳过按钮点不了（点击命中会退回 performAction）
         return try {
             val path = Path().apply { moveTo(x, y) }
             val gesture = GestureDescription.Builder()
