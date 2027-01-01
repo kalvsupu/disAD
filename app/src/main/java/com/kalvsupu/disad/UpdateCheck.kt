@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -15,10 +17,14 @@ import java.net.URL
 import java.util.concurrent.Executors
 
 /**
- * 每周去 GitHub 查一次最新 Release。
+ * 每次打开 App 去 GitHub 查一次最新 Release。
  *
  * 只发一个 GET /repos/.../releases/latest，不携带任何用户数据（GitHub 侧只能看到 IP 和 UA），
- * 拿到 tag_name 后与本地 versionName 比大小；有新版才发一条通知。
+ * 拿到 tag_name 后与本地 versionName 比大小；有新版时由界面弹窗提示（可应用内下载或跳过此版本）。
+ *
+ * 并发/周期/版本比较的核心逻辑在 [UpdateCheckCore] / [UpdatePolicy] / [VersionCompare]（纯逻辑可单测），
+ * 这里只负责 Android 侧的线程、Prefs、网络与通知。
+ * 所有 onDone 回调都统一 post 到主线程（成功、失败、忙碌、未到时间、开关关闭都一样）。
  */
 object UpdateCheck {
     private const val TAG = "disAD"
@@ -26,60 +32,114 @@ object UpdateCheck {
     private const val DOWNLOAD_PAGE = "https://github.com/kalvsupu/disAD/releases/latest"
     private const val CHANNEL = "disad_update"
     private const val NOTIF_ID = 1005
-    private const val WEEK_MS = 7L * 24 * 3600 * 1000
-    private const val RETRY_MS = 6L * 3600 * 1000
 
-    private val pool = Executors.newSingleThreadExecutor { r -> Thread(r, "bk-update") }
+    const val BUSY_MESSAGE = "上一次检查还没结束"
+    private const val RELEASES_PAGE = "https://github.com/kalvsupu/disAD/releases/latest"
+
+    /** 最新 Release 的信息（tag、更新说明、APK 资产地址、大小） */
+    data class ReleaseInfo(
+        val tag: String,
+        val notes: String,
+        val apkUrl: String?,
+        val htmlUrl: String?,
+        val size: Long
+    )
 
     @Volatile
-    private var busy = false
+    var latestRelease: ReleaseInfo? = null
+        private set
 
-    /** 启动时调用：够一周了才真的发请求 */
+    /** 界面是否在前台（由 MainActivity onResume/onPause 设置） */
+    @Volatile
+    var foreground = false
+
+    fun latestPageUrl(): String = latestRelease?.htmlUrl?.takeIf { it.isNotBlank() } ?: RELEASES_PAGE
+
+    private val pool = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "bk-update").apply { isDaemon = true }
+    }
+    private val main = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var core: UpdateCheckCore? = null
+
+    private fun coreFor(app: Context): UpdateCheckCore {
+        core?.let { return it }
+        synchronized(this) {
+            core?.let { return it }
+            val c = UpdateCheckCore(
+                fetchTag = { fetchLatestTag() },
+                localVersion = { localVersion(app) },
+                now = { System.currentTimeMillis() },
+                saveLastCheckAt = { Prefs.setUpdateLastCheckAt(app, it) },
+                saveLastOk = { Prefs.setUpdateLastOk(app, it) },
+                saveLatestTag = { Prefs.setUpdateLatest(app, it) },
+                notifyNewVersion = { tag, local -> notifyNewVersion(app, tag, local) },
+                isSkipped = { tag -> Prefs.updateSkippedTag(app) == tag },
+                onLog = { Log.i(TAG, "检查更新：$it") },
+                onError = { msg, t ->
+                    Log.w(TAG, "$msg：${t.message ?: t.javaClass.simpleName}")
+                    try {
+                        Diagnostics.error("update", msg, t)
+                    } catch (_: Throwable) {
+                    }
+                }
+            )
+            core = c
+            return c
+        }
+    }
+
+    /** 所有回调统一在主线程执行 */
+    private fun deliver(onDone: ((String) -> Unit)?, message: String) {
+        if (onDone == null) return
+        main.post { onDone.invoke(message) }
+    }
+
+    /** 每次打开 App 调用：只要开着更新检查就立刻发请求（不再按周/小时节流） */
     fun maybeCheckAsync(ctx: Context, onDone: ((String) -> Unit)? = null) {
         val app = ctx.applicationContext
-        if (!Prefs.updateCheck(app)) return
-        val now = System.currentTimeMillis()
-        val last = Prefs.updateLastCheckAt(app)
-        val wait = if (Prefs.updateLatest(app).isBlank()) RETRY_MS else WEEK_MS
-        if (last > 0 && now - last < wait) return
+        if (!Prefs.updateCheck(app)) {
+            deliver(onDone, "更新检查已关闭")
+            return
+        }
         checkAsync(app, manual = false, onDone = onDone)
     }
 
-    /** 手动检查：无视周期，但同一时刻只跑一个 */
+    /** 手动检查：无视周期，但同一时刻只跑一个（并发锁在 UpdateCheckCore 里用 AtomicBoolean CAS 实现） */
     fun checkAsync(ctx: Context, manual: Boolean, onDone: ((String) -> Unit)? = null) {
-        if (busy) {
-            onDone?.invoke("上一次检查还没结束")
+        val app = ctx.applicationContext
+        val c = coreFor(app)
+        if (!c.tryAcquire()) {
+            deliver(onDone, BUSY_MESSAGE)
             return
         }
-        busy = true
-        val app = ctx.applicationContext
-        pool.execute {
-            var message = ""
-            try {
-                val tag = fetchLatestTag()
-                val local = localVersion(app)
-                Prefs.setUpdateLastCheckAt(app, System.currentTimeMillis())
-                if (tag.isBlank()) {
-                    message = "没读到版本号"
-                } else {
-                    Prefs.setUpdateLatest(app, tag)
-                    if (isNewer(tag, local)) {
-                        message = "发现新版本 $tag（当前 v$local）"
-                        if (!manual) notifyNewVersion(app, tag, local)
-                    } else {
-                        message = "已是最新 v$local"
+        try {
+            pool.execute {
+                var message = ""
+                try {
+                    message = c.execute(manual)
+                } catch (t: Throwable) {
+                    message = "检查失败：${t.message ?: t.javaClass.simpleName}"
+                    Log.w(TAG, "检查更新失败：${t.message}")
+                    try {
+                        Diagnostics.error("update", "检查更新异常", t)
+                    } catch (_: Throwable) {
                     }
+                } finally {
+                    c.release()
                 }
-                Log.i(TAG, "检查更新：远端=$tag 本地=$local → $message")
-            } catch (t: Throwable) {
-                message = "检查失败：${t.message ?: t.javaClass.simpleName}"
-                Log.w(TAG, "检查更新失败：${t.message}")
-            } finally {
-                busy = false
+                deliver(onDone, message)
             }
-            if (onDone != null) {
-                android.os.Handler(android.os.Looper.getMainLooper()).post { onDone.invoke(message) }
+        } catch (t: Throwable) {
+            c.release()
+            val msg = "检查失败：${t.message ?: t.javaClass.simpleName}"
+            Log.w(TAG, "检查更任务提交失败：${t.message}")
+            try {
+                Diagnostics.error("update", "检查更新任务提交失败", t)
+            } catch (_: Throwable) {
             }
+            deliver(onDone, msg)
         }
     }
 
@@ -98,36 +158,62 @@ object UpdateCheck {
             val body = BufferedReader(conn.inputStream.bufferedReader()).use { it.readText() }
             val json = JSONObject(body)
             val tag = json.optString("tag_name").trim()
-            if (tag.isNotEmpty()) return tag
+            if (tag.isNotEmpty()) {
+                val assets = json.optJSONArray("assets")
+                var apkUrl: String? = null
+                var apkSize = -1L
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val a = assets.optJSONObject(i) ?: continue
+                        val name = a.optString("name")
+                        if (name.endsWith(".apk", ignoreCase = true)) {
+                            apkUrl = a.optString("browser_download_url").takeIf { it.isNotBlank() }
+                            apkSize = a.optLong("size", -1L)
+                            if (name.startsWith("disAD", ignoreCase = true)) break
+                        }
+                    }
+                }
+                latestRelease = ReleaseInfo(
+                    tag = tag,
+                    notes = json.optString("body", "").trim(),
+                    apkUrl = apkUrl,
+                    htmlUrl = json.optString("html_url", "").takeIf { it.isNotBlank() },
+                    size = apkSize
+                )
+                return tag
+            }
             return json.optString("name").trim()
         } finally {
             conn.disconnect()
         }
     }
 
-    private fun localVersion(ctx: Context): String = try {
-        ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "0"
-    } catch (_: Throwable) {
-        "0"
+    /** 本地版本号读取失败返回 null（不允许用 "0" 参与比较） */
+    private fun localVersion(ctx: Context): String? = try {
+        val v = ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
+        if (v.isNullOrBlank()) null else v
+    } catch (t: Throwable) {
+        Log.w(TAG, "读取本地版本号失败：${t.message}")
+        null
     }
 
-    /** 只看数字段：v2.6.10 > v2.6.9，v2.6.2-beta 当作 2.6.2 */
-    fun isNewer(remote: String, local: String): Boolean {
-        fun parts(v: String) = v.trim().removePrefix("v").removePrefix("V")
-            .split('.', '-', '+', '_').map { it.toIntOrNull() ?: 0 }
-        val a = parts(remote)
-        val b = parts(local)
-        for (i in 0 until maxOf(a.size, b.size)) {
-            val x = a.getOrElse(i) { 0 }
-            val y = b.getOrElse(i) { 0 }
-            if (x != y) return x > y
-        }
-        return false
-    }
+    /**
+     * 远端版本是否比本地新。
+     * 规则见 [VersionCompare]：数字段逐段按数值比，正式版 > rc > beta，支持 v 前缀 / beta1 写法；
+     * 任一版本号无法解析一律返回 false（不提示更新）。
+     */
+    fun isNewer(remote: String, local: String): Boolean = VersionCompare.isNewer(remote, local)
 
     private fun notifyNewVersion(ctx: Context, tag: String, local: String) {
         try {
-            val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+            // 界面在前台时会弹窗提示，不再重复发系统通知
+            if (foreground) return
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            if (nm == null) {
+                Log.w(TAG, "更新通知失败：NotificationManager 为空")
+                Diagnostics.error("update", "更新通知失败：NotificationManager 为空", IllegalStateException("no NotificationManager"))
+                return
+            }
             if (nm.getNotificationChannel(CHANNEL) == null) {
                 nm.createNotificationChannel(
                     NotificationChannel(
@@ -136,7 +222,7 @@ object UpdateCheck {
                         NotificationManager.IMPORTANCE_DEFAULT
                     ).apply {
                         setShowBadge(false)
-                        description = "每周核对一次 GitHub 最新版本，有新版时提醒"
+                        description = "每次打开 App 核对 GitHub 最新版本，有新版时提醒"
                     }
                 )
             }
@@ -160,7 +246,12 @@ object UpdateCheck {
                 .setContentIntent(open)
                 .build()
             nm.notify(NOTIF_ID, n)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "更新通知发送失败：${t.message}")
+            try {
+                Diagnostics.error("update", "更新通知发送失败", t)
+            } catch (_: Throwable) {
+            }
         }
     }
 }

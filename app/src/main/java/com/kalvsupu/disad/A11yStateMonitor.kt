@@ -10,15 +10,26 @@ import android.provider.Settings
 /**
  * 无障碍状态监听：不依赖 AccessibilityService.onUnbind()（有些 ROM 在杀服务时并不回调它），
  * 而是监听 Settings.Secure 里无障碍两个键的变更，并配合少量轮询兜底。
- * 状态只读；发生变化时写诊断日志、拍快照，并在用户开启「Shizuku 自动写回」且 Shizuku 已授权时
- * 尝试把 disAD 自己的无障碍服务写回系统设置。
+ *
+ * 两条线相互独立：
+ *  · 诊断线：Diagnostics.noteA11yState() 自己维护快照状态，只写日志（只读系统设置），不参与恢复判断；
+ *  · 自动恢复线：本对象的 [A11yRecoveryPolicy] 维护自己的基线/武装/前次状态，
+ *    不会因为诊断模块先读了一次系统设置就「消费」掉状态变化，导致漏掉自动写回。
+ *
+ * 触发条件见 [A11yRecoveryPolicy]；写回执行、冷却、退避、重读确认由 [ShizukuWriteBack] 负责。
  */
 object A11yStateMonitor {
+    private const val POLL_INTERVAL_MS = 10_000L
+
     private val main = Handler(Looper.getMainLooper())
+    private var appCtx: Context? = null
     private var started = false
     private var pending = false
 
-    /** 定期兜底检查（有些 ROM 弹设置变更广播延迟或不发） */
+    private val policy = A11yRecoveryPolicy()
+    private val policyLock = Any()
+
+    /** 定期兜底检查（有些 ROM 设置变更广播延迟或不发） */
     private val pollRunnable = object : Runnable {
         override fun run() {
             val ctx = appCtx ?: return
@@ -29,8 +40,6 @@ object A11yStateMonitor {
             main.postDelayed(this, POLL_INTERVAL_MS)
         }
     }
-
-    private var appCtx: Context? = null
 
     private val observer = object : ContentObserver(main) {
         override fun onChange(selfChange: Boolean, uri: Uri?) {
@@ -47,8 +56,6 @@ object A11yStateMonitor {
             }, 350L)
         }
     }
-
-    private const val POLL_INTERVAL_MS = 10_000L
 
     fun start(ctx: Context) {
         val app = ctx.applicationContext
@@ -73,16 +80,16 @@ object A11yStateMonitor {
             } catch (_: Throwable) {
             }
         }
-        // 首次只记录基线，不触发写回
+        // 首次建立基线：若自动写回已开、Shizuku 就绪且无障碍未完全启用，会触发一次启动恢复
         try {
-            Diagnostics.noteA11yState(app, "监听启动基线")
+            check(app, "监听启动基线")
         } catch (_: Throwable) {
         }
         main.removeCallbacks(pollRunnable)
         main.postDelayed(pollRunnable, POLL_INTERVAL_MS)
     }
 
-    /** 立即做一次状态检查（服务连接/解绑、界面 onResume 时也会调用） */
+    /** 立即做一次状态检查（服务连接/解绑、界面 onResume、服务运行中定时器也会调用） */
     fun checkNow(ctx: Context, where: String) {
         try {
             check(ctx.applicationContext, where)
@@ -91,13 +98,43 @@ object A11yStateMonitor {
     }
 
     private fun check(ctx: Context, where: String) {
-        val changed = Diagnostics.noteA11yState(ctx, where)
-        if (!changed) return
-        // 只有「本服务被移出列表」且用户开了自动写回时才写回；
-        // 若用户自己在系统设置里主动关闭（界面仍在前台），也仍然写回——这正是此功能的目的。
-        val listed = Diagnostics.enabledA11yListed(ctx)
-        if (!listed && Prefs.shizukuWriteBack(ctx) && ShizukuWriteBack.isAuthorized()) {
-            ShizukuWriteBack.writeBack(ctx, "系统移除了无障碍服务（$where）", true)
+        // 1) 诊断线：只读系统设置并写诊断日志（独立状态，不参与下面的恢复决策）
+        try {
+            Diagnostics.noteA11yState(ctx, where)
+        } catch (_: Throwable) {
+        }
+
+        // 2) 自动恢复线：读三样状态，分开判断总开关 / 已启用列表 / 服务实际运行
+        val snap = A11yRecoveryPolicy.Snap(
+            listed = Diagnostics.enabledA11yListed(ctx),
+            global = Diagnostics.a11yGlobalEnabled(ctx),
+            running = SkipAdAccessibilityService.running
+        )
+        val autoEnabled = Prefs.shizukuWriteBack(ctx)
+        val shizukuReady = ShizukuWriteBack.isAuthorized()
+        val decision: A11yRecoveryPolicy.Decision
+        synchronized(policyLock) {
+            decision = policy.step(snap, where, autoEnabled, shizukuReady)
+        }
+        decision.log?.let {
+            try {
+                Diagnostics.info("shizuku", "自动恢复判断[$where]：$it")
+            } catch (_: Throwable) {
+            }
+        }
+        if (decision.trigger) {
+            val reason = decision.reason ?: "系统移除了无障碍服务（$where）"
+            ShizukuWriteBack.writeBack(ctx, reason, auto = true) { r ->
+                try {
+                    Diagnostics.info(
+                        "shizuku",
+                        "自动写回回调（$where）：${if (r.ok) "成功" else "失败"} ${r.message}"
+                    )
+                } catch (_: Throwable) {
+                }
+                // 写回任务结束后马上重读一次系统状态，确认结果并更新策略内部的前次状态
+                checkNow(ctx, "写回结束后")
+            }
         }
     }
 }

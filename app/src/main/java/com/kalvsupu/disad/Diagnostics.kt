@@ -298,7 +298,9 @@ object Diagnostics {
 
     /**
      * 只读检查系统无障碍状态：任一项变化时才写日志并拍一张快照（不刷屏）。
-     * 返回本次是否检测到变化（调用方据此决定是否尝试 Shizuku 写回）。
+     * 返回本次是否检测到变化，仅供诊断/展示使用。
+     * 注意：这里的 lastA11y* 只是诊断快照状态，**不参与**自动恢复判断
+ * （自动恢复由 A11yStateMonitor 自己的 A11yRecoveryPolicy 维护独立状态）。
      */
     @Synchronized
     fun noteA11yState(ctx: Context, where: String): Boolean {

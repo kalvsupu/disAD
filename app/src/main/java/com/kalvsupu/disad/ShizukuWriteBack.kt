@@ -9,8 +9,8 @@ import android.os.ParcelFileDescriptor
 import android.provider.Settings
 import moe.shizuku.server.IShizukuService
 import rikka.shizuku.Shizuku
-import java.util.ArrayDeque
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Shizuku 写回：当系统把 disAD 的无障碍服务从「已启用无障碍服务」列表里划掉时，
@@ -19,9 +19,10 @@ import java.util.concurrent.Executors
  * 说明：
  * · 本 App 不附带、不静默安装 Shizuku 本体；只在界面里给出 GitHub 下载链接，
  *   需要用户自己安装 Shizuku 并启动服务、授权 disAD 后才会生效。
- * · 写回只做两件事：把 disAD 自己补进 enabled_accessibility_services（保留列表里
- *   其它服务原样不动）并把 accessibility_enabled 置 1，不碰别的设置。
- * · 自动写回有速率限制（60 秒内最多 5 次，失败后冷却 30 秒），避免和系统互相拉扯。
+ * · 写回做两件事：把 disAD 自己补进 enabled_accessibility_services（保留列表里其它服务原样不动），
+ *   并把无障碍总开关 accessibility_enabled 置 1。用户开启自动写回即表示允许在无障碍被关时恢复它。
+ * · 成功与否以「重新读取系统状态」为准，不看 shell 退出码。
+ * · 并发/冷却/失败退避/频率限制在 [WriteBackGuard]（纯逻辑可单测）。
  */
 object ShizukuWriteBack {
     /** Shizuku 官方仓库 / 下载页（界面里展示给用户的链接，本 App 不分发其本体） */
@@ -29,36 +30,39 @@ object ShizukuWriteBack {
     const val SHIZUKU_RELEASES = "https://github.com/RikkaApps/Shizuku/releases/latest"
 
     private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
-    private const val WINDOW_MS = 60_000L
-    private const val MAX_ATTEMPTS_PER_WINDOW = 5
-    private const val BACKOFF_MS = 30_000L
+
+    /** 写回后重新读取系统状态的等待参数 */
+    private const val REREAD_INTERVAL_MS = 250L
+    private const val REREAD_TIMEOUT_MS = 4_000L
 
     private val io = Executors.newSingleThreadExecutor { r ->
         Thread(r, "disad-shizuku").apply { isDaemon = true }
     }
     private val main = Handler(Looper.getMainLooper())
-    private val attempts = ArrayDeque<Long>()
+    private val guard = WriteBackGuard()
+    private val listenersAdded = AtomicBoolean(false)
 
     @Volatile
-    private var backoffUntil = 0L
-
-    @Volatile
-    private var inFlight = false
-
-    @Volatile
-    private var listenersAdded = false
+    private var appCtx: Context? = null
 
     data class Result(val ok: Boolean, val message: String)
 
     /** 注册 Shizuku 连接 / 授权结果监听（只记诊断日志，不影响主流程） */
-    fun init() {
-        if (listenersAdded) return
-        listenersAdded = true
+    fun init(ctx: Context? = null) {
+        if (ctx != null) appCtx = ctx.applicationContext
+        if (!listenersAdded.compareAndSet(false, true)) return
         try {
             Shizuku.addBinderReceivedListenerSticky {
                 try {
                     Diagnostics.info("shizuku", "Shizuku binder 已连接（服务已启动）")
                 } catch (_: Throwable) {
+                }
+                // 如果启动时 Shizuku 还没就绪，现在可以让无障碍监听重新评估启动恢复
+                appCtx?.let {
+                    try {
+                        A11yStateMonitor.checkNow(it, "Shizuku 已连接")
+                    } catch (_: Throwable) {
+                    }
                 }
             }
             Shizuku.addBinderDeadListener {
@@ -75,6 +79,12 @@ object ShizukuWriteBack {
                             "（0=已授权 ${PackageManager.PERMISSION_GRANTED}，-1=拒绝）"
                     )
                 } catch (_: Throwable) {
+                }
+                appCtx?.let {
+                    try {
+                        A11yStateMonitor.checkNow(it, "Shizuku 授权结果")
+                    } catch (_: Throwable) {
+                    }
                 }
             }
         } catch (_: Throwable) {
@@ -128,78 +138,95 @@ object ShizukuWriteBack {
         }
     }
 
+    private fun prerequisites(ctx: Context): String? {
+        val installed = isInstalled(ctx)
+        val alive = installed && isBinderAlive()
+        val authorized = alive && isAuthorized()
+        return ShizukuWriteBackRules.prerequisiteError(installed, alive, authorized)
+    }
+
+    private fun stateSnapshot(ctx: Context): String =
+        "已列出=${Diagnostics.enabledA11yListed(ctx)} 总开关=${Diagnostics.a11yGlobalEnabled(ctx)} " +
+            "服务运行=${SkipAdAccessibilityService.running} 已启用数=${Diagnostics.enabledA11yCount(ctx)}"
+
     /**
      * 写回无障碍开关。
-     * @param auto true=系统状态丢失时自动触发（受开关与限速约束）；false=用户手动点击
+     * @param auto true=系统状态丢失时自动触发（受开关、并发、冷却、退避、频率限制约束）；
+     *             false=用户手动点击（只受并发限制）
      */
     fun writeBack(ctx: Context, reason: String, auto: Boolean, onResult: ((Result) -> Unit)? = null) {
         val app = ctx.applicationContext
-        if (inFlight) {
-            val r = Result(false, "已有写回任务正在执行")
-            onResult?.let { main.post { it(r) } }
+        fun reply(r: Result) {
+            onResult?.let { callback -> main.post { callback(r) } }
+        }
+
+        if (auto && !Prefs.shizukuWriteBack(app)) {
+            Diagnostics.info("shizuku", "自动写回开关未开，跳过（触发原因：$reason）")
+            reply(Result(false, "自动写回开关未开"))
+            return
+        }
+        val pre = prerequisites(app)
+        if (pre != null) {
+            Diagnostics.info("shizuku", "写回跳过（触发原因：$reason，auto=$auto）：$pre")
+            reply(Result(false, pre))
             return
         }
         val now = System.currentTimeMillis()
-        if (auto) {
-            if (!Prefs.shizukuWriteBack(app)) {
-                Diagnostics.info("shizuku", "自动写回已关闭，跳过（触发原因：$reason）")
+        when (val gate = guard.tryStart(now, auto)) {
+            is WriteBackGuard.Gate.Deny -> {
+                Diagnostics.info("shizuku", "写回跳过（触发原因：$reason，auto=$auto）：${gate.message}")
+                reply(Result(false, gate.message))
                 return
             }
-            if (now < backoffUntil) {
-                Diagnostics.info("shizuku", "自动写回冷却中，跳过（触发原因：$reason）")
-                return
-            }
-            synchronized(attempts) {
-                while (attempts.isNotEmpty() && now - attempts.peekFirst() > WINDOW_MS) {
-                    attempts.removeFirst()
-                }
-                if (attempts.size >= MAX_ATTEMPTS_PER_WINDOW) {
-                    backoffUntil = now + BACKOFF_MS
-                    Diagnostics.info(
-                        "shizuku",
-                        "自动写回过于频繁（60 秒内 ${attempts.size} 次），冷却 ${BACKOFF_MS / 1000} 秒"
-                    )
-                    return
-                }
-                attempts.addLast(now)
+            WriteBackGuard.Gate.Allow -> {
             }
         }
-        inFlight = true
+
+        try {
+            Diagnostics.info(
+                "shizuku",
+                "开始写回（触发原因：$reason，auto=$auto）执行前[${stateSnapshot(app)}]"
+            )
+        } catch (_: Throwable) {
+        }
+
         io.execute {
-            var r: Result
+            var r = Result(false, "未执行")
             try {
-                r = doWriteBack(app, reason)
+                r = doWriteBack(app, reason, auto)
             } catch (t: Throwable) {
                 try {
-                    Diagnostics.error("shizuku", "写回异常：${t.message}", t)
+                    Diagnostics.error("shizuku", "写回异常（$reason）：${t.message}", t)
                 } catch (_: Throwable) {
                 }
                 r = Result(false, "写回异常：${t.message}")
-            } finally {
-                inFlight = false
             }
+            guard.finish(System.currentTimeMillis(), auto, r.ok)
             try {
-                Diagnostics.info("shizuku", "写回${if (r.ok) "成功" else "失败"}（$reason）：${r.message}")
+                Diagnostics.info(
+                    "shizuku",
+                    "写回${if (r.ok) "成功" else "失败"}（触发原因：$reason，auto=$auto）：${r.message}；" +
+                        "执行后[${stateSnapshot(app)}]"
+                )
                 Diagnostics.logSnapshot(app, "Shizuku 写回后")
             } catch (_: Throwable) {
             }
-            if (!r.ok && auto) backoffUntil = System.currentTimeMillis() + BACKOFF_MS
-            onResult?.let { main.post { it(r) } }
+            reply(r)
         }
     }
 
-    private fun doWriteBack(ctx: Context, reason: String): Result {
-        if (!isInstalled(ctx)) return Result(false, "未安装 Shizuku")
-        if (!isBinderAlive()) return Result(false, "Shizuku 服务未运行")
-        if (!isAuthorized()) return Result(false, "Shizuku 未授权")
+    private fun doWriteBack(ctx: Context, reason: String, auto: Boolean): Result {
+        prerequisites(ctx)?.let { return Result(false, it) }
 
         val expected = ComponentName(ctx, SkipAdAccessibilityService::class.java)
         val beforeListed = Diagnostics.enabledA11yListed(ctx)
         val beforeGlobal = Diagnostics.a11yGlobalEnabled(ctx)
+        val beforeRunning = SkipAdAccessibilityService.running
+        val beforeText = "已列出=$beforeListed 总开关=$beforeGlobal 服务运行=$beforeRunning " +
+            "已启用数=${Diagnostics.enabledA11yCount(ctx)}"
         if (beforeListed && beforeGlobal) {
-            return Result(true, "无需写回：本服务已在系统已启用列表中且总开关为开")
+            return Result(true, "无需写回：本服务已在系统已启用列表中且总开关为开；执行前[$beforeText]")
         }
-
         val cur = try {
             Settings.Secure.getString(
                 ctx.contentResolver,
@@ -213,22 +240,31 @@ object ShizukuWriteBack {
         if (!already) list.add(expected.flattenToString())
         val value = list.joinToString(":")
         val safe = value.replace("'", "'\\''")
+        // 补列表同时把无障碍总开关置 1（应用重启恢复时总开关可能已被系统关掉）
         val cmd = "settings put secure enabled_accessibility_services '$safe'; " +
-            "settings put secure accessibility_enabled 1; " +
-            "settings get secure accessibility_enabled"
+            "settings put secure accessibility_enabled 1"
         val (code, out) = runShell(cmd)
-        // 给系统一点时间把变更广播出来
-        try {
-            Thread.sleep(600L)
-        } catch (_: InterruptedException) {
+        // ★ 不能只看 shell 退出码：重新读取系统设置确认（轮询最多 REREAD_TIMEOUT_MS）
+        var afterListed = false
+        var afterGlobal = false
+        var waited = 0L
+        while (true) {
+            afterListed = Diagnostics.enabledA11yListed(ctx)
+            afterGlobal = Diagnostics.a11yGlobalEnabled(ctx)
+            if (ShizukuWriteBackRules.stateRecovered(afterListed, afterGlobal)) break
+            if (waited >= REREAD_TIMEOUT_MS) break
+            try {
+                Thread.sleep(REREAD_INTERVAL_MS)
+            } catch (_: InterruptedException) {
+                break
+            }
+            waited += REREAD_INTERVAL_MS
         }
-        val afterListed = Diagnostics.enabledA11yListed(ctx)
-        val afterGlobal = Diagnostics.a11yGlobalEnabled(ctx)
-        val beforeCount = Diagnostics.enabledA11yCount(ctx)
-        val detail = "执行前[已列出=$beforeListed 总开关=$beforeGlobal] " +
-            "执行后[已列出=$afterListed 总开关=$afterGlobal 已启用服务数=$beforeCount] " +
-            "shell退出码=$code 输出=${out.trim().take(120)}"
-        return if (afterListed && afterGlobal) {
+        val afterRunning = SkipAdAccessibilityService.running
+        val detail = "触发原因=$reason；执行前[$beforeText]；shell退出码=$code " +
+            "输出=${out.trim().take(160)}；执行后[已列出=$afterListed 总开关=$afterGlobal " +
+            "服务运行=$afterRunning 已启用数=${Diagnostics.enabledA11yCount(ctx)} 重读耗时=${waited}ms]"
+        return if (ShizukuWriteBackRules.stateRecovered(afterListed, afterGlobal)) {
             Result(true, detail)
         } else {
             Result(false, "已执行命令但系统状态未恢复：$detail")

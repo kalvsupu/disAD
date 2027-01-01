@@ -218,11 +218,11 @@ class SkipAdAccessibilityService : AccessibilityService() {
     private var diagOther = 0
     private var diagConnectCount = 0
 
-    /** 每 5 秒只读检查一次系统无障碍状态：只在状态变化时记一条（绝不写系统设置） */
+    /** 每 5 秒只读检查一次系统无障碍状态（诊断日志 + 自动恢复判断；写设置只在用户开启 Shizuku 写回时由 ShizukuWriteBack 完成） */
     private val a11yStateWatcher = object : Runnable {
         override fun run() {
             try {
-                Diagnostics.noteA11yState(this@SkipAdAccessibilityService, "服务运行中")
+                A11yStateMonitor.checkNow(this@SkipAdAccessibilityService, "服务运行中")
             } catch (_: Throwable) {
             }
             uiHandler.removeCallbacks(this)

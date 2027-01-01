@@ -29,6 +29,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- 可选：申请加入电池优化白名单，降低国产 ROM 后台被杀 / 无障碍被系统关掉的概率 -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 应用内更新：下载新版 APK 后调起系统安装界面（Android 8+ 还需要用户在系统设置里允许本应用安装应用） -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!--
       只声明需要「看见」的包名，用于把它们加入 VPN 作用范围。
@@ -154,6 +156,12 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <!-- ============ 应用内更新：接收 PackageInstaller 会话状态 ============ -->
+        <receiver
+            android:name=".UpdateInstallReceiver"
+            android:enabled="true"
+            android:exported="false" />
 
         <!-- ============ 可选：Shizuku（用户自行安装并启动，本 App 不附带其本体） ============ -->
         <provider

@@ -40,6 +40,7 @@ class MainActivity : Activity() {
         const val REQ_NOTIF = 1002
         const val REQ_SAVE_LOG = 1003
         const val REQ_SAVE_DIAG = 1004
+        const val REQ_INSTALL_PERM = 1005
         const val RELEASES_URL = "https://github.com/kalvsupu/disAD/releases/latest"
 
         /** 自动学习域名导出：至少这么多个才值得发给作者共建规则库 */
@@ -125,6 +126,9 @@ class MainActivity : Activity() {
     private lateinit var aggressiveView: TextView
     private lateinit var ruleOverviewView: TextView
     private lateinit var autoAddedView: TextView
+    private var updateDialogShownTag: String? = null
+    private var updateProgressDialog: AlertDialog? = null
+    private var pendingUpdateTag: String? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private var accessibilityPrompted = false
@@ -157,6 +161,7 @@ class MainActivity : Activity() {
         ensureDisclaimer()
         notifyIfJustUpdated()
         applyRecentsVisibility()
+        checkUpdateOnLaunch()
     }
 
     private fun notifyIfJustUpdated() {
@@ -214,12 +219,13 @@ class MainActivity : Activity() {
     }
 
     override fun onResume() {
+        UpdateCheck.foreground = true
         applyRecentsVisibility()
         super.onResume()
         handler.post(ticker)
         maybePromptAccessibility()
         try {
-            Diagnostics.noteA11yState(this, "界面 onResume")
+            // checkNow 内部会先做诊断状态记录，再走独立的自动恢复判断
             A11yStateMonitor.checkNow(this, "界面 onResume")
         } catch (_: Throwable) {
         }
@@ -227,6 +233,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        UpdateCheck.foreground = false
         handler.removeCallbacks(ticker)
         // 退出前台时把统计和记录落盘：被杀掉也不会丢（统计用 commit，避免异步写丢）
         try {
@@ -381,6 +388,17 @@ class MainActivity : Activity() {
         }
         if (requestCode == REQ_SAVE_DIAG) {
             if (resultCode == RESULT_OK) writeDiagTo(data?.data)
+            return
+        }
+        if (requestCode == REQ_INSTALL_PERM) {
+            // 从「安装未知应用」设置页返回：已允许就继续之前中断的更新
+            val tag = pendingUpdateTag
+            pendingUpdateTag = null
+            if (UpdateInstaller.canInstall(this)) {
+                if (tag != null) startUpdateDownload(tag) else toast("已允许安装应用，请再点一次「立即更新」")
+            } else {
+                toast("未允许安装未知应用，无法应用内更新")
+            }
             return
         }
         if (requestCode != REQ_VPN) return
@@ -1456,7 +1474,7 @@ class MainActivity : Activity() {
                 if (syncingSwitches) return@setOnCheckedChangeListener
                 Prefs.setUpdateCheck(this@MainActivity, v)
                 if (v) {
-                    toast("已开启：每周核对一次 GitHub 最新版本")
+                    toast("已开启：每次打开 App 核对 GitHub 最新版本")
                     UpdateCheck.checkAsync(this@MainActivity, manual = true) { refreshUpdateRow() }
                 } else {
                     toast("已关闭版本更新提醒")
@@ -1473,10 +1491,12 @@ class MainActivity : Activity() {
         val cur = appVersionName()
         val latest = Prefs.updateLatest(this)
         val at = Prefs.updateLastCheckAt(this)
+        val lastOk = Prefs.updateLastOk(this)
         updateSummaryView.text = when {
-            at <= 0L -> "每周自动核对一次 GitHub 最新版 · 点这里立刻检查"
+            at <= 0L -> "每次打开 App 自动核对 GitHub 最新版 · 点这里立刻检查"
             latest.isNotBlank() && UpdateCheck.isNewer(latest, cur) ->
-                "发现新版本 $latest（当前 v$cur）· 点此打开下载页"
+                "发现新版本 $latest（当前 v$cur）· 点此更新"
+            !lastOk -> "上次检查失败（可能没网）· 点这里重试"
             else -> "已是最新 v$cur · 上次检查 ${agoText(at)} · 点这里重新检查"
         }
     }
@@ -1494,18 +1514,133 @@ class MainActivity : Activity() {
         val cur = appVersionName()
         val latest = Prefs.updateLatest(this)
         if (latest.isNotBlank() && UpdateCheck.isNewer(latest, cur)) {
-            try {
-                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(RELEASES_URL)))
-            } catch (t: Throwable) {
-                toast("打不开浏览器：${t.message}")
-            }
+            showUpdateDialog(latest)
             return
         }
         if (::updateSummaryView.isInitialized) updateSummaryView.text = "正在检查…"
         UpdateCheck.checkAsync(this, manual = true) { msg ->
             toast(msg)
             refreshUpdateRow()
+            val l = Prefs.updateLatest(this)
+            if (Prefs.updateLastOk(this) && l.isNotBlank() && UpdateCheck.isNewer(l, appVersionName())) {
+                showUpdateDialog(l)
+            }
         }
+    }
+
+    /** 每次打开 App：开启更新检查就立刻查一次，有新版（且未被跳过）就弹窗 */
+    private fun checkUpdateOnLaunch() {
+        if (!Prefs.updateCheck(this)) return
+        UpdateCheck.maybeCheckAsync(this) { msg ->
+            refreshUpdateRow()
+            if (msg == UpdateCheck.BUSY_MESSAGE) {
+                handler.postDelayed({ maybeShowUpdateDialog() }, 1500)
+            } else {
+                maybeShowUpdateDialog()
+            }
+        }
+    }
+
+    private fun maybeShowUpdateDialog() {
+        if (isFinishing || isDestroyed) return
+        val cur = appVersionName()
+        val latest = Prefs.updateLatest(this)
+        if (latest.isBlank() || !UpdateCheck.isNewer(latest, cur)) {
+            updateDialogShownTag = null
+            return
+        }
+        if (latest == Prefs.updateSkippedTag(this)) return
+        if (updateDialogShownTag == latest) return
+        showUpdateDialog(latest)
+    }
+
+    private fun showUpdateDialog(tag: String) {
+        if (isFinishing || isDestroyed) return
+        updateDialogShownTag = tag
+        val cur = appVersionName()
+        val info = UpdateCheck.latestRelease
+        val notes = info?.notes?.trim().orEmpty().take(1500)
+        val builder = StringBuilder()
+        builder.append("发现新版本 $tag（当前 v$cur）")
+        if (notes.isNotEmpty()) {
+            builder.append("\n\n").append(notes)
+        }
+        if (info?.apkUrl.isNullOrBlank()) {
+            builder.append("\n\n这个版本没有直接下载的 APK，点「立即更新」会打开下载页。")
+        }
+        try {
+            AlertDialog.Builder(this, dialogTheme())
+                .setTitle("发现新版本 $tag")
+                .setMessage(builder.toString())
+                .setPositiveButton("立即更新") { _, _ -> startUpdateDownload(tag) }
+                .setNeutralButton("跳过此版本") { _, _ ->
+                    Prefs.setUpdateSkippedTag(this, tag)
+                    toast("已跳过 $tag，有新版本时再提醒")
+                    refreshUpdateRow()
+                }
+                .setNegativeButton("稍后", null)
+                .show()
+        } catch (t: Throwable) {
+            toast("弹窗失败：${t.message}")
+        }
+    }
+
+    private fun startUpdateDownload(tag: String) {
+        val info = UpdateCheck.latestRelease
+        if (info == null || info.apkUrl.isNullOrBlank() || info.tag != tag) {
+            // 没有缓存到 APK 地址：退回到打开 Release 页面
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(UpdateCheck.latestPageUrl())))
+            } catch (t: Throwable) {
+                toast("打不开浏览器：${t.message}")
+            }
+            return
+        }
+        if (!UpdateInstaller.canInstall(this)) {
+            pendingUpdateTag = tag
+            toast("请先打开「允许来自此来源的应用」，返回后自动继续下载")
+            try {
+                startActivityForResult(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")),
+                    REQ_INSTALL_PERM
+                )
+            } catch (t: Throwable) {
+                toast("打不开安装权限设置：${t.message}")
+            }
+            return
+        }
+        if (UpdateInstaller.isDownloading()) {
+            toast("已有更新正在下载，请稍候")
+            return
+        }
+        val pd = AlertDialog.Builder(this, dialogTheme())
+            .setTitle("正在下载更新")
+            .setMessage("0%")
+            .setCancelable(false)
+            .create()
+        updateProgressDialog = pd
+        try {
+            pd.show()
+        } catch (_: Throwable) {
+        }
+        UpdateInstaller.downloadAndInstall(
+            this,
+            info,
+            onProgress = { pct ->
+                if (!isFinishing && !isDestroyed && pd.isShowing) {
+                    pd.setMessage("已下载 $pct%")
+                }
+            },
+            onDone = { r ->
+                if (updateProgressDialog === pd) updateProgressDialog = null
+                try {
+                    if (pd.isShowing) pd.dismiss()
+                } catch (_: Throwable) {
+                }
+                toast(r.message)
+                refreshUpdateRow()
+            }
+        )
     }
 
     /** 摇一摇：跳到系统的应用管理列表，让用户自己去关那个 App 的「运动与方向」权限 */
@@ -1718,7 +1853,7 @@ class MainActivity : Activity() {
         shizukuSwitch = switchRow(
             a11yCard, Prefs.KEY_SHIZUKU_WRITEBACK,
             "Shizuku 自动写回（可选）",
-            "系统把 disAD 的无障碍服务关掉时，自动把它写回系统设置（需另装 Shizuku 并授权，默认关闭）",
+            "无障碍被关时自动恢复（需已安装并授权 Shizuku）",
             Prefs.shizukuWriteBack(this)
         )
         shizukuStatusView = label("", 11f, "#6B7280", false).apply {
@@ -1730,12 +1865,12 @@ class MainActivity : Activity() {
             smallButton("请求 Shizuku 授权") {
                 try {
                     if (!ShizukuWriteBack.isInstalled(this)) {
-                        toast("未安装 Shizuku（本 App 不附带，请先到 GitHub 安装）")
+                        toast("请先安装 Shizuku")
                     } else if (!ShizukuWriteBack.isBinderAlive()) {
-                        toast("Shizuku 服务未运行：请先启动 Shizuku 服务")
+                        toast("请先启动 Shizuku 服务")
                     } else {
                         ShizukuWriteBack.requestPermission()
-                        toast("已请求 Shizuku 授权，请在弹窗里允许 disAD")
+                        toast("请在弹出的窗口里允许授权")
                     }
                 } catch (t: Throwable) {
                     toast("请求授权失败：${t.message}")
@@ -1753,7 +1888,19 @@ class MainActivity : Activity() {
             a11yCard,
             smallButton("立即写回一次") {
                 ShizukuWriteBack.writeBack(this, "用户手动点击", auto = false) { r ->
-                    toast(if (r.ok) "写回成功：${r.message.take(80)}" else "写回失败：${r.message.take(120)}")
+                    toast(
+                        when {
+                            r.ok -> "已写回无障碍"
+                            r.message.contains("已有写回") -> "正在写回，请稍候"
+                            r.message.contains("频繁") || r.message.contains("冷却") -> "写回过于频繁，请稍后再试"
+                            r.message.contains("未安装") -> "未安装 Shizuku"
+                            r.message.contains("未运行") -> "Shizuku 未运行"
+                            r.message.contains("未授权") -> "未授权 Shizuku"
+                            r.message.contains("总开关") -> "无障碍总开关已关闭"
+                            r.message.contains("状态未恢复") -> "系统未接受修改"
+                            else -> "写回失败，请查看诊断日志"
+                        }
+                    )
                     refreshStatus()
                 }
             }
@@ -2175,8 +2322,7 @@ class MainActivity : Activity() {
                   }
                   Prefs.KEY_SHIZUKU_WRITEBACK -> {
                       toast(
-                          if (checked) "Shizuku 自动写回已开启：系统关掉 disAD 无障碍时会自动写回（需已授权 Shizuku）"
-                          else "Shizuku 自动写回已关闭"
+                          if (checked) "Shizuku 自动写回已开启" else "Shizuku 自动写回已关闭"
                       )
                       refreshStatus()
                   }

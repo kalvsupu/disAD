@@ -18,18 +18,14 @@ class DisAdApp : Application() {
         }
         // Shizuku 监听（仅记录连接/授权状态）与无障碍状态监听（只读；用于排查与可选写回）
         try {
-            ShizukuWriteBack.init()
+            ShizukuWriteBack.init(this)
         } catch (_: Throwable) {
         }
         try {
             A11yStateMonitor.start(this)
         } catch (_: Throwable) {
         }
-        // 每周核对一次 GitHub 最新版本（够一周才真的联网，失败静默）
-        try {
-            UpdateCheck.maybeCheckAsync(this)
-        } catch (_: Throwable) {
-        }
+        // 更新检查改由 MainActivity 每次打开时触发（有新版直接弹窗，避免与界面重复请求）
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             try {

@@ -145,6 +145,8 @@ object Prefs {
     const val KEY_UPDATE_ENABLED = "update_check_enabled"
     const val KEY_UPDATE_LAST_CHECK = "update_last_check_at"
     const val KEY_UPDATE_LATEST = "update_latest_tag"
+    const val KEY_UPDATE_LAST_OK = "update_last_ok"
+    const val KEY_UPDATE_SKIPPED = "update_skipped_tag"
 
     fun updateCheck(ctx: Context) = sp(ctx).getBoolean(KEY_UPDATE_ENABLED, true)
 
@@ -162,6 +164,20 @@ object Prefs {
 
     fun setUpdateLatest(ctx: Context, tag: String) {
         sp(ctx).edit().putString(KEY_UPDATE_LATEST, tag).apply()
+    }
+
+    /** 上次检查是否成功（拿到 GitHub 响应）；失败/从未检查为 false → 6 小时后重试而不是每次启动都请求 */
+    fun updateLastOk(ctx: Context) = sp(ctx).getBoolean(KEY_UPDATE_LAST_OK, false)
+
+    fun setUpdateLastOk(ctx: Context, ok: Boolean) {
+        sp(ctx).edit().putBoolean(KEY_UPDATE_LAST_OK, ok).apply()
+    }
+
+    /** 用户选择「跳过此版本」的 tag（到了更新的版本会重新提醒） */
+    fun updateSkippedTag(ctx: Context) = sp(ctx).getString(KEY_UPDATE_SKIPPED, "") ?: ""
+
+    fun setUpdateSkippedTag(ctx: Context, tag: String) {
+        sp(ctx).edit().putString(KEY_UPDATE_SKIPPED, tag).apply()
     }
     fun apiAggressive(ctx: Context) = sp(ctx).getBoolean(KEY_API_AGGRESSIVE, true)
     fun setApiAggressive(ctx: Context, v: Boolean) =

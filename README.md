@@ -2,7 +2,7 @@
 
 **免 Root 的本地广告拦截 · Root-free local ad blocker**
 
-`Android 8.0+` · `arm64` · `纯本地，广告域名不出本机` · `MIT` · `v2.7.2`
+`Android 8.0+` · `arm64` · `纯本地，广告域名不出本机` · `MIT` · `v2.7.5`
 
 一个不依赖 root、不 hook、不修改任何第三方 App 的广告拦截工具。三层能力，各自独立开关：
 
