@@ -313,3 +313,46 @@ hao123union.baidu.com
 # 其他
 appgift.sinaapp.com
 dotomi.com
+# 众宸嘉实 / 宸星 SDK（AM 广告；bid / sdk / sdkconf / sl / t / obsidian / mat 都在下面两个域里）
+adbiding.cn
+adbiding.com
+# 荣耀广告平台（开屏广告下发 / 广告素材 / 广告指标）
+ads-drcn.platform.hihonorcloud.com
+adplatform-drcn.hihonorcdn.com
+metrics-ad-drcn.dt.hihonorcloud.com
+# 2027-01 实机自动学习清单里原本没进默认库的 7 条
+adxserver.ad.cmvideo.cn
+image-ad.sm.cn
+log-upload.mihoyo.com
+sdk-log-upload.mihoyo.com
+spread.sm.cn
+tracker.yfanads.com
+tracking.miui.com
+# 同一批域名记录里放行、实为广告 SDK / 广告交易的域
+fancydsp.com
+metricslinks.com
+adgain.cn
+anythinktech.com
+51aiclk.com
+yfanads.com
+adx-drcn.op.dbankcloud.cn
+tracking-data.platform.hihonorcloud.com
+qbdsp.html5.qq.com
+# 360 广告联盟
+e.360.cn
+lianmeng.360.cn
+ad.360.cn
+ads.360.cn
+# 其他常见国内广告平台
+impdsp.meituan.com
+ssp.qq.com
+adx.36kr.com
+srtb.msn.cn
+omes-sec.heytapmobi.com
+onemob.mobi
+ad.hot-mob.com
+c.etoolads.cn
+fancyapi.com
+cdn.holmesmind.com
+ad.oceanengine.com
+imgad.oceanengine.com

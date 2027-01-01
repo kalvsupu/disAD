@@ -47,7 +47,7 @@ Write-Host "== 1/4 构建 ==" -ForegroundColor Cyan
 # AGP 对中文路径不友好：仓库路径含非 ASCII 字符时，优先用 ASCII junction 构建
 $buildRoot = $repo
 if ($repo -match '[^\x00-\x7F]') {
-    foreach ($alt in @('D:\disad')) {
+    foreach ($alt in @('D:\disAD\src')) {
         if (Test-Path (Join-Path $alt 'settings.gradle.kts')) { $buildRoot = $alt; break }
     }
     if ($buildRoot -ne $repo) { Write-Host "   中文路径：改用 $buildRoot 构建" }

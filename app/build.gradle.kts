@@ -35,8 +35,8 @@ android {
         targetSdk = 34       // Android 14
         // 鍙墦 arm64锛歺86/x86_64 浼氶澶栧崰 40MB锛岃€岀湡鏈洪兘鏄?arm64
         ndk { abiFilters += listOf("arm64-v8a") }
-        versionCode = 84
-        versionName = if (nodeclTest) "2.7.5-nodecl" else "2.7.5"
+        versionCode = 85
+        versionName = if (nodeclTest) "2.7.6-nodecl" else "2.7.6"
         manifestPlaceholders["appLabel"] = if (nodeclTest) "@string/app_name_nodecl" else "@string/app_name"
         manifestPlaceholders["appIcon"] = if (nodeclTest) "@drawable/ic_launcher_black" else "@drawable/ic_launcher"
     }
